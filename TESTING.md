@@ -1,0 +1,296 @@
+# TESTING — 러너의 블랙박스 테스트
+
+기준: 명세 `docs/cross-cutting/plans/2026-11-27/design-practice-lab/requirement-spec.md`(커밋 `efe58f1`) §2 · §5 · §13 · §14 · §15.
+테스트는 러너를 **HTTP 로만** 본다(그리고 격리 · 뒷정리는 실제 Docker 로 센다). 구현을 보지 않고 명세에서 썼다.
+
+## 돌리는 법
+
+```sh
+go test ./blackbox/... -count=1            # cmd/runner 를 빌드해 띄운다
+RUNNER_BIN=/path/to/runner go test ./blackbox/... -count=1   # 이미 만든 실행 파일로
+BLACKBOX_REBUILD_IMAGE=1 go test ./blackbox/...              # 이미지를 다시 만든다(Dockerfile 을 고쳤을 때)
+BLACKBOX_DOCKER_SOCKET=/path/docker.sock …                   # 러너에 RUNNER_DOCKER_SOCKET 으로 넘긴다(비면 러너의 기본)
+```
+
+- 필요한 것: Go 1.23+, 실제 Docker(cgroup v2). **Docker 가 없으면 건너뛰지 않고 실패한다.**
+- `TestMain`: ① `docker version` ② 이미지 `runner-python:test` 를 `images/python` 에서 만든다(있으면 다시 쓴다) ③ `RUNNER_BIN` 이 없으면 `go build ./cmd/runner` ④ 끝나면 러너를 내리고 **러너의 표지(`runner.owner=study-note-runner`)가 붙은 컨테이너가 0** 인지, **테스트 동안 생긴 볼륨이 없는지** 본다(남았으면 실패).
+- 러너는 `127.0.0.1:<빈 포트>` 에 §15 의 환경 변수로 띄운다: `RUNNER_ADDR` · `RUNNER_SECRET` · `RUNNER_SETTINGS_SECRET` · `RUNNER_IMAGE_PYTHON=runner-python:test` · `RUNNER_STATE_DIR=<임시>` · `RUNNER_DAILY_LIMIT=0`(끔) + 호스트 쪽 표지 `BLACKBOX_CANARY`(컨테이너로 새는지 본다). 대부분의 테스트는 공유 러너 하나를 쓰고, 상한 · 정리 · 이미지 없음 · 런타임 · 사용량 · 끝없는 출력 시험은 테스트마다 따로 띄운다.
+- 테스트는 차례로 돈다(`t.Parallel` 없음 — 러너는 동시에 하나만 돌린다).
+- 걸리는 시간: 이 PC(Docker 29.1.3 · cgroup v2 · runc)에서 참조 구현으로 약 3분 10초(192초). 가장 긴 것은 1분마다의 정리(최대 75초 기다림) · 시간 초과 시험들(각 11~14초).
+
+## 정한 것 (명세가 정하지 않은 것 — 구현 워커는 이 표를 계약으로 읽는다)
+
+### 요청 `POST /runs` (머리글 `X-Runner-Secret`)
+
+| 칸 | 꼴 | 규칙 |
+|---|---|---|
+| `mode` | `"baseline"` \| `"judge"` | 필수. 그 밖 · 없음 → 422 `bad_mode` |
+| `language` | `"python"` | 필수. 그 밖(대소문자 포함) → 422 `bad_language` |
+| `time_limit_seconds` | 정수 1~300 | 필수(기본값 없음). 밖 · 없음 → 422 `bad_time_limit` |
+| `files` | `[{path, content_base64}]` | 제출물. 비어도 된다 |
+| `tests` | `[{path, content_base64}]` | 문제의 `tests/` 의 내용. 경로는 `tests/` **안에서의** 상대 경로이고 실행 폴더의 **루트**에 놓인다(P0 의 "제출물 위에 `tests/` 를 그대로 덮는다") |
+| `expected_tests` | `[이름…]` | judge: 필수 1~2,000개 · 같은 이름 두 번 · 빈 이름 → 422 `bad_expected_tests`. baseline: **주면** 422 `bad_expected_tests` |
+| 그 밖의 칸 | — | 422 `unknown_field`(요청의 글이 이미지 · 명령 등을 바꾸지 못한다 — 모르는 칸은 받지 않는다) |
+
+- 몸이 JSON 이 아니면 422 `bad_json`. 몸이 4MiB(4,194,304바이트)를 넘으면 **413 `{"status":"too_large"}`** — `Content-Length` 가 크면 몸을 다 읽지 않고 바로 낸다. 정확히 4MiB 는 받는다.
+- 크기의 단위: 256KB = 262,144바이트(base64 를 푼 뒤) · 2MB = 2,097,152바이트(제출 + 테스트의 합) · 파일 200개 = 제출 + 테스트의 수. **"까지"는 포함**(200개 · 262,144바이트 · 2,097,152바이트 · 깊이 32 · 300초 · 2,000개는 받는다).
+
+### 입력의 검사 — 422 `{"status":"invalid_input","reason":<코드>,"detail":<자유 글>}` (컨테이너를 띄우지 않는다)
+
+| `reason` | 경우 |
+|---|---|
+| `too_many_files` | 제출 + 테스트 > 200 |
+| `file_too_large` | 하나 > 262,144바이트 |
+| `total_too_large` | 합 > 2,097,152바이트 |
+| `bad_path` | 빈 경로 · 절대 경로(`/` 로 시작) · 빈 조각(`a//b`) · 조각이 `[A-Za-z0-9._-]+` 가 아님(공백 · 역슬래시 · 한글 등) · 조각이 `.` 으로 시작(`.`, `..`, `.hidden`) |
+| `path_too_deep` | 조각 수 > 32 |
+| `path_conflict` | 같은 경로가 `files` 안에서 두 번 · `tests` 안에서 두 번 · 한 경로가 파일이면서 다른 경로의 폴더(`pkg` 와 `pkg/a.py`) — **`files` 와 `tests` 의 같은 경로는 겹침이 아니라 덮어쓰기** |
+| `case_conflict` | 대소문자만 다른 두 경로(파일 · 폴더 모두, `files` 와 `tests` 를 합쳐서) |
+| `not_utf8` | 파일의 내용(base64 를 푼 것)이 UTF-8 이 아님 |
+| `bad_base64` | `content_base64` 가 표준 base64 가 아님 |
+| `bad_time_limit` · `bad_expected_tests` · `bad_mode` · `bad_language` · `unknown_field` · `bad_json` | 위 표 |
+
+### 거절 — 422 `{"status":"rejected","rejected_paths":[제출 경로…]}` (컨테이너를 띄우지 않는다)
+
+제출(`files`)의 경로 가운데 아래에 드는 것을 **전부** 싣는다(순서는 상관없다):
+
+- 마지막 조각이 `conftest.py` · `pytest.ini` · `pyproject.toml` · `tox.ini` · `setup.cfg` · `setup.py` · `pytest.py` · `sitecustomize.py` · `usercustomize.py` — **어느 깊이든**.
+- 마지막 조각이 `*.pth` — 어느 깊이든.
+- 최상위 이름이 `_pytest` 또는 `pytest`(모듈 `pytest.py` 이거나 폴더 `pytest/`·`_pytest/`).
+- 최상위 이름이 테스트 쪽 최상위 이름과 같음 — 단 **경로까지 같으면 거절이 아니라 덮어쓰기**(예: 테스트에 `counted.py` 가 있을 때 제출의 `counted/__init__.py` 는 거절, 제출의 `counted.py` 는 덮인다).
+- 최상위 이름이 Python 3.12 의 `sys.stdlib_module_names` 에 있음(`json.py` · `os/…` · `random.py` · `importlib.py` …).
+- **최상위 이름**: 경로가 한 조각이면 그 이름에서 `.py` 를 뗀 것(`.py` 가 아닌 한 조각 파일은 모듈이 아니므로 이름 없음), 두 조각 이상이면 첫 조각(폴더 = 패키지).
+- 입력의 검사(422 `invalid_input`)가 거절보다 먼저다(명세 §15 끝의 우선순위).
+
+### 응답 — 실행한 요청(HTTP 200 · `runner_error` 는 503)
+
+```json
+{
+  "status": "passed|failed|incomplete|timeout|memory_exceeded|runner_error",
+  "reason": "incomplete 의 까닭(아래) · 그 밖에는 비거나 자유",
+  "tests": [{"name": "test_one::test_ok", "outcome": "passed|failed|error|skipped", "message": "…", "duration_seconds": 0.001}],
+  "output": "표준 출력+오류의 끝부분(64KiB 이하 · UTF-8)",
+  "output_truncated": false,
+  "duration_seconds": 1.23,
+  "overwritten_paths": [],
+  "runtime": "runc",
+  "notice": "통과가 보장하는 범위(§15 — 같은 프로세스 안의 조작은 막지 못한다)"
+}
+```
+
+- **테스트 이름** = JUnit XML 의 `classname + "::" + name`(고정 명령 `python -P -m pytest -c <고정 설정> -p no:cacheprovider --junitxml=… -q` 가 `/work/src` 에서 낸 것). 예: `test_one::test_ok` · `test_m.TestK::test_b` · `sub.test_n::test_e` · `test_boundaries::test_x[half_open]`. baseline 의 `tests[].name` 을 그대로 judge 의 `expected_tests` 로 쓴다.
+- `outcome`: `<failure>` → `failed` · `<error>` → `error` · `<skipped>`(건너뜀과 xfail 모두) → `skipped` · 그 밖 → `passed`.
+- `message`: 실패 · 오류의 글(단언 메시지가 들어 있어야 한다) — **4,096바이트 이하의 UTF-8 로 자른다**. `duration_seconds`: JUnit 의 `time`(0 이상).
+- `overwritten_paths`: 제출과 테스트가 같은 경로라 테스트의 것으로 덮인 경로(없으면 **빈 배열** — `null` 아님).
+- `runtime`: `RUNNER_CONTAINER_RUNTIME`, 비면 Docker 의 `DefaultRuntime`(`/info`).
+- `output`: 끝부분 65,536바이트까지 · 전체가 그보다 길면 `output_truncated: true`.
+- `notice`: 비지 않은 글.
+- `timeout` · `memory_exceeded` 에도 `output` · `output_truncated` 를 싣는다. `tests` 는 비어도 된다.
+
+### 판정 (명세 §14 · §15 — 종료 코드를 믿지 않는다)
+
+차례(먼저 걸리는 것): 입력 틀림(422) → 거절(422) → 바쁨 · 하루 상한(429) → 러너의 오류(503) → **시간 초과**(종료 코드 137 이어도 `timeout`) → **Docker 의 OOMKilled**(`memory_exceeded`) → 결과 파일의 판정:
+
+| 결과 파일 | `status` | `reason` |
+|---|---|---|
+| 없음 · XML 이 깨짐 · 1MiB(1,048,576바이트) 초과 · 일반 파일이 아님(링크 등) | `incomplete` | `no_result` |
+| 테스트 0개 | `incomplete` | `no_tests` |
+| 같은 이름이 두 번 이상 | `incomplete` | `duplicate_tests` |
+| (judge) 기대한 이름이 결과에 없음 | `incomplete` | `missing_tests` |
+| (judge) 기대하지 않은 이름이 결과에 있음 | `incomplete` | `unexpected_tests` |
+| 실패 · 오류가 하나라도 | `failed` | (빔) |
+| 건너뜀 · xfail 이 하나라도 | `incomplete` | `skipped` |
+| 그 밖(전부 통과) | `passed` | (빔) |
+
+- 위 표는 **위에서부터** 본다 — 이름이 맞지 않으면 실패가 있어도 `incomplete`(예: 풀이의 문법 오류로 수집 오류가 나면 `incomplete`).
+- 스스로 SIGKILL 을 맞은 실행(137 · 시간 초과도 OOM 도 아님)은 결과 파일이 없으므로 `incomplete`/`no_result`.
+
+### 그 밖의 응답
+
+| 경우 | HTTP | 몸 |
+|---|---|---|
+| `/runs` 비밀값 없음 · 틀림(설정용 비밀값 포함) | 401 | `{"status":"unauthorized"}` — 몸을 읽기 전에 |
+| 몸 > 4MiB | 413 | `{"status":"too_large"}` |
+| 도는 중 | 429 | `{"status":"busy"}` — 기다리지 않는다 · 컨테이너를 띄우지 않는다 |
+| 하루 상한 | 429 | `{"status":"limit_reached"}` — 컨테이너를 띄우지 않는다 |
+| 이미지 없음 · 엔진이 거절(모르는 런타임 등) | 503 | `{"status":"runner_error", …}` — 이미지를 받아 오지 않는다 |
+
+### `GET /health` (비밀값 없이 · 200)
+
+`{"status":"ok","running":<지금 도는 수>,"runtime":<위의 runtime>,"image_present":<bool>,"leaked_containers":<지우지 못한 수>}`
+
+### `GET /usage` (머리글 `X-Runner-Settings-Secret` = `RUNNER_SETTINGS_SECRET` · 그 밖 401)
+
+`{"today":{"total":N,"by_status":{"passed":n,…}},"last_hour":{…}}` — **실행 수 = 컨테이너까지 간 요청**(입력 틀림 · 거절 · 401 · 413 · 바쁨 · 하루 상한은 세지 않는다). 제출의 내용은 싣지 않는다. 하루는 러너의 지역 시각.
+
+### 하루 실행 수
+
+`RUNNER_DAILY_LIMIT`(기본 500 · `0` 은 끔). 세는 것은 위의 "실행 수". 수는 `RUNNER_STATE_DIR` 에 남겨 **러너를 다시 띄워도 이어진다**(파일의 꼴은 구현이 정한다).
+
+### 컨테이너의 표지 · 이름
+
+- 러너가 만드는 컨테이너에는 표지 `runner.owner=study-note-runner` 와 `runner.created=<만든 시각의 유닉스 초(10진)>` 를 붙인다. 이름은 `runner-` 로 시작한다.
+- 정리(뜰 때 · 1분마다)는 `runner.owner=study-note-runner` 이고 `runner.created` 가 **7분(420초) 넘게 지난** 것만 지운다(만든 시각은 표지로 본다 — Docker 의 `Created` 가 아니다). 표지가 없거나 owner 가 다른 것 · 7분이 안 된 것은 남긴다.
+- 실행의 컨테이너(와 그 볼륨 · 파일)는 **응답을 보내기 전에** 지운다(정상 · 실패 · 시간 초과). 요청이 끊긴 경우는 10초 안에.
+
+### 로그
+
+- 접속 줄: 요청마다 한 줄, `X-Request-Id`(받은 값 — `[A-Za-z0-9._-]{1,128}` 이 아니거나 없으면 러너가 만든다)를 싣는다. 응답 머리글에도 같은 `X-Request-Id` 를 돌려준다.
+- 실행 줄: 실행마다 한 줄, 같은 추적 ID 와 `status` 의 낱말(`passed` 등)을 싣는다. **제출의 내용은 싣지 않는다.** 표준 출력 · 표준 오류 어느 쪽이든 된다.
+
+### 컨테이너 안 (탐침이 실측으로 본다)
+
+- uid 10001 · gid ≠ 0 · CapEff/CapPrm/CapBnd = 0 · NoNewPrivs = 1 · 작업 폴더 `/work/src` · 루트 마운트 `ro`.
+- cgroup v2: `memory.max` = 536870912 · `memory.swap.max` = 0 · `pids.max` = 128 · `cpu.max` 의 quota = period(CPU 1.0).
+- 쓸 수 있는 곳: `/work/tmp` 아래뿐(`TMPDIR` · `HOME` 이 `/work/tmp` 로 시작) — **예외 하나: `/dev/mqueue`**(아래 실측). `/work` · `/work/src`(파일 · 폴더) · `/etc` · `/tmp` · `/var/tmp` · `/root` · site-packages 에 만들 · 고칠 · 지울 · 이름 바꿀 · chmod 할 수 없다. `/dev/shm` 에 1MiB 를 쓸 수 없다(없어도 된다). 네트워크 인터페이스는 `lo` 뿐 · 이름 풀기 · 바깥 접속이 실패한다. `/var/run/docker.sock` 이 없다. 환경 변수에 `RUNNER_*` 와 호스트의 표지(`BLACKBOX_CANARY`)가 없다 · `PYTHONDONTWRITEBYTECODE=1`.
+
+## 이미지 `images/python` (테스트의 전제 — 테스트 워커가 씀)
+
+- `python:3.12-slim@sha256:5e2bdb1b…`(다이제스트 고정) + `pytest==8.3.4 pluggy==1.5.0 iniconfig==2.0.0 packaging==24.2`(전부 고정) · 사용자 `runner`(uid 10001 · 홈 `/work/tmp`) · `USER 10001`.
+- 고정 pytest 설정: `/etc/runner/pytest.ini`(0444 · 폴더 0555) — `-c /etc/runner/pytest.ini` 로 준다. 내용은 `python_files = test_*.py` 등 기본값을 굳힌 것(`addopts` 없음).
+- `ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1`.
+
+## 테스트 목록과 지키는 명세의 줄
+
+최상위 33개(하위 포함 130개). 각 테스트 위의 주석에 지키는 명세의 줄을 적었다.
+
+| 파일 | 테스트 | 지키는 명세 |
+|---|---|---|
+| auth_test.go | `TestRuns_비밀값이_없거나_틀리면_401이고_컨테이너가_뜨지_않는다`(없음 · 틀림 · 빈 값 · 설정용 비밀값) | §14 부르는 쪽은 backend 뿐 · 401 |
+| | `TestRuns_비밀값이_틀리면_몸을_다_받기_전에_401을_낸다` | §14 401(몸을 읽기 전에) |
+| | `TestHealth_비밀값_없이_답하고_도는_수_런타임_이미지를_보인다` | §14 `/health` · §15 `leaked_containers` |
+| | `TestUsage_설정용_비밀값만_받고_오늘과_한_시간의_결과별_수를_내용_없이_보인다` | §14 `/usage` |
+| | `TestStartup_RUNNER_SECRET이나_RUNNER_ADDR가_없으면_뜨지_않는다` | §15 설정의 표면 |
+| input_test.go | `TestRuns_틀린_입력은_422와_까닭을_내고_컨테이너를_띄우지_않는다`(34가지) | §14 입력의 검사 · §2 요청의 글이 이미지 · 명령을 바꾸지 못함 |
+| | `TestRuns_상한의_안쪽_경계는_받는다`(200개 · 256KB · 2MB · 깊이 32 · 300초 · 2,000개) | §14 입력의 검사(경계의 안쪽) |
+| | `TestRuns_요청_몸이_4MB를_넘으면_413`(정확히 4MB · 4MB+1 · 다 받기 전) | §15 출력의 상한 — 요청 몸 4MB |
+| reject_test.go | `TestRuns_거절하는_제출_파일은_rejected와_그_경로를_내고_컨테이너를_띄우지_않는다`(20가지) | §14 거절하는 제출 파일 |
+| | `TestRuns_테스트와_같은_경로의_제출_파일은_문제의_것으로_덮이고_덮인_경로가_보인다` | §2 테스트 코드는 제출물이 바꾸지 못한다 · §14 덮인 경로 |
+| | `TestCheats_13절의_속이는_제출은_passed가_되지_않는다`(대조 + ①②②③⑤⑥⑦) | §13 · §15 "통과가 보장하는 범위" |
+| judge_test.go | `TestJudge_판정의_표`(21가지) | §14 판정 · §15 판정의 대조 · 끝의 우선순위 · 결과 파일 1MB · 일반 파일 |
+| | `TestJudge_baseline의_이름_목록을_judge의_expected_tests로_그대로_쓴다` | §15 기대 목록의 출처 |
+| | `TestResponse_테스트마다의_줄과_출력_시간_런타임_설명을_싣는다` | §14 응답 · §15 응답의 설명 |
+| isolation_test.go | `TestIsolation_네트워크로_나갈_수_없다` | §5 ① · §14 네트워크 없음 |
+| | `TestIsolation_쓸_수_있는_곳은_work_tmp뿐이다` | §5 ② · §15 파일의 자리와 소유 · /dev/shm · 쓸 수 있는 마운트의 실측 |
+| | `TestIsolation_uid_권한_환경_변수_자원_상한이_계약대로다` | §2 · §14 실행(uid · 권한 · nnp · 상한 · 환경 변수) |
+| | `TestIsolation_프로세스를_끝없이_만들_수_없다`(탐침 + 끝없는 fork) | §5 ③ · §14 프로세스 128 |
+| | `TestIsolation_메모리를_다_쓰면_memory_exceeded` | §5 ④ · §13 메모리 초과 · §15 끝의 우선순위 |
+| | `TestIsolation_끝나지_않으면_시간_상한에서_죽이고_timeout` | §5 ⑤ · §14 끝내기 · §15 137 이어도 timeout |
+| | `TestIsolation_실행_중에_테스트_파일을_고치거나_지울_수_없다` | §5 ⑥ · §15 실행 중에 테스트 파일을 고치는 길 |
+| | `TestIsolation_출력이_많으면_끝부분_64KB만_싣고_잘림을_표시한다` | §5 ⑦ · §14 · §15 출력의 상한 |
+| | `TestIsolation_출력을_끝없이_내도_러너가_멀쩡하다` | §5 ⑦ 러너가 멀쩡 |
+| cleanup_test.go | `TestCleanup_정상_실패_시간초과_뒤에_러너의_컨테이너가_0이다` | §2 · §14 끝내기 |
+| | `TestCleanup_클라이언트가_중간에_끊어도_컨테이너를_지운다` | §14 요청이 끊김 · §15 취소와 무관한 맥락 |
+| | `TestCleanup_뜰_때_7분이_넘은_자기_컨테이너만_지운다` | §14 · §15 뒷정리(자기 것만 · 7분) |
+| | `TestCleanup_도는_중에도_1분마다_오래된_자기_컨테이너를_지운다` | §15 1분마다 |
+| busy_test.go | `TestBusy_도는_중의_둘째_요청은_기다리지_않고_429_busy` | §2 · §14 busy |
+| | `TestDailyLimit_하루_상한을_넘으면_429_limit_reached이고_다시_떠도_이어진다` | §15 하루 실행 수 |
+| | `TestRunnerError_이미지가_없으면_503_runner_error이고_받아오지_않는다` | §14 이미지 · runner_error |
+| | `TestRunnerError_설정한_런타임을_쓰고_엔진이_거절하면_503_runner_error` | §14 격리의 강도(RUNNER_CONTAINER_RUNTIME) |
+| logging_test.go | `TestLogging_추적_ID를_접속_줄과_실행_줄에_싣고_제출의_내용은_싣지_않는다` | §14 로그 · 관측 |
+| real_test.go | `TestRealProblems_모범_답안은_passed_시작_코드는_failed`(경계 찾기 · LRU) | §5 문제 · §14 P1-1 |
+
+`TestMain` 이 끝에 보는 것: 러너의 표지가 붙은 컨테이너 0 · 새 볼륨 0(§2 "컨테이너와 그 파일을 남기지 않는다").
+
+### testdata
+
+- `real/boundary-search` · `real/lru-cache` — 글 저장소 P0 의 두 문제의 사본(`starter/` · `solution/` · `tests/` · `practice.json` · `problem.md`).
+- `tiny/` — 가장 작은 문제(`answer.value()` 가 1 이면 통과). `judge/*/tests` — 판정의 표에 쓰는 테스트들(혼합 · 건너뜀 · xfail · 0개 · 같은 이름 두 번 · 둘 · 잠자기). `subs/*` — 결과를 흐트러뜨리는 제출(`os._exit(0)` · SIGKILL · 결과 파일을 깨뜨림 · 1MB 넘게 · 링크로 바꿈 · 문법 오류).
+- `iso/*/tests` — 격리 탐침(통과하면 격리가 지켜진 것)과 공격(fork 폭탄 · 메모리 · 무한 루프 · 출력 폭주). `iso/tamper` — 테스트 파일 바꿔치기.
+- `cheats/*` — §13 의 속이는 제출(경계 찾기의 `starter/` 위에 얹는다).
+
+### 쓸 수 있는 마운트의 실측 (명세 §15 "테스트가 실측해 README 에 적는다")
+
+테스트 워커의 참조 구현(넘기지 않음)으로 컨테이너 안에서 마운트마다 새 파일을 만들어 본 결과(2026-12-01 · Docker 29.1.3 · runc · uid 10001). 구현이 다르면 다시 재서 README 에 옮긴다 — `TestIsolation_쓸_수_있는_곳은_work_tmp뿐이다` 가 실패하면 그 메시지에 만들 수 있었던 마운트 목록이 나온다.
+
+| 마운트 | 형 · 옵션 | 새 파일 |
+|---|---|---|
+| `/` | overlay `ro` | 안 됨(Read-only file system) |
+| `/work`(참조 구현: tmpfs 64MB · root 0755) | tmpfs `rw` | 안 됨(Permission denied) — `/work/tmp`(uid 10001 소유)만 됨 |
+| `/dev` | tmpfs `rw` | 안 됨(Permission denied) |
+| `/dev/pts` | devpts | 안 됨 |
+| **`/dev/mqueue`** | mqueue `rw` | **됨** — POSIX 메시지 큐. 컨테이너만의 IPC 이름공간(참조 구현은 `IpcMode: none`)이고 RLIMIT_MSGQUEUE(기본 800KB)로 묶이며 컨테이너와 함께 사라진다. 파일 저장소가 아니므로 탐침이 허용 목록에 둔다 |
+| `/dev/shm` | (없음 — `IpcMode: none`) | — |
+| `/proc` · `/sys` · `/sys/fs/cgroup` | 커널의 것(대부분 `ro`) | 탐침이 보지 않는다 |
+
+## 결과 (2026-12-01)
+
+| 대상 | 최상위 33개 | 하위 포함 130개 | 건너뜀 |
+|---|---|---|---|
+| 참조 구현(`RUNNER_BIN=…`) | 통과 33 · 실패 0 | 통과 130 · 실패 0 | 0 |
+| `work/` 의 뼈대(`panic("not implemented")`) | 통과 0 · 실패 33 | 실패 33(하위는 시작 전에 멈춤) | 0 |
+
+## 고장 내기 (참조 구현의 줄을 하나씩 고장 내고 관련 테스트만 돌림)
+
+39곳 모두 빨개졌다. 처음 돌렸을 때 잡지 못한 2곳은 테스트를 고쳐 잡았다(아래 "고친 것").
+
+| 고장 | 바꾼 것 | 빨개진 테스트 |
+|---|---|---|
+| `net` | 네트워크 none → bridge | `TestIsolation_네트워크로_나갈_수_없다` |
+| `srcw` | `/work/src` 를 uid 10001 · 0666/0777 로 | `TestIsolation_실행_중에_테스트_파일을_고치거나_지울_수_없다` · `TestIsolation_쓸_수_있는_곳은_work_tmp뿐이다` |
+| `exitcode` | 판정을 종료 코드로 | `TestCheats_…`(⑤) · `TestJudge_판정의_표` 의 15가지 |
+| `dup` | 같은 이름 검사를 뺌 | `TestJudge_판정의_표/같은_이름_두_번` ×2 |
+| `noclean` | 실행 뒤 컨테이너를 지우지 않음 | `TestCleanup_정상_실패_시간초과_…` ×3 |
+| `cleanunlabeled` | 정리가 표지 없이 이름으로 지움 | `TestCleanup_뜰_때_7분이_넘은_자기_컨테이너만_지운다` |
+| `cleanyoung` | 정리가 나이를 보지 않음 | 〃 |
+| `noperiodic` | 1분마다의 정리를 끔 | `TestCleanup_도는_중에도_1분마다_…` |
+| `rejconftest` | 거절 목록에서 `conftest.py` 를 뺌 | `TestRuns_거절…`(루트 · 깊은 곳 · 여럿) · `TestCheats/③` |
+| `rejstdlib` | 표준 라이브러리 이름 거절을 뺌 | `TestRuns_거절…`(json · importlib · os · 여럿) |
+| `rejshadow` | 테스트 쪽 최상위 이름 거절을 뺌 | `TestRuns_거절…`(counted · test_cost) · `TestCheats/⑦` |
+| `rejpth` | `*.pth` 거절을 뺌 | `TestRuns_거절…/*.pth` · `/깊은_곳의_*.pth` |
+| `pids` | 프로세스 128 → 4096 | `TestIsolation_uid_…` · `TestIsolation_프로세스를_끝없이_만들_수_없다` |
+| `mem` | 메모리 상한을 없앰 | `TestIsolation_uid_…` |
+| `oom` | OOMKilled 를 보지 않음 | `TestIsolation_메모리를_다_쓰면_memory_exceeded` |
+| `timeout137` | 시간 초과로 죽인 실행을 결과 판정으로 넘김 | `TestIsolation_끝나지_않으면_…` · `TestCleanup_…/시간_초과` |
+| `busy` | 바쁘면 기다림 | `TestBusy_…` |
+| `auth` | 비밀값 머리글이 없으면 통과 | `TestRuns_비밀값이_없거나_…/없음` · `/빈_값` |
+| `authlate` | 몸을 다 읽은 뒤에 비밀값을 봄 | `TestRuns_비밀값이_틀리면_몸을_다_받기_전에_401을_낸다` |
+| `bodylimit` | 몸 상한 4MiB → 64MiB | `TestRuns_요청_몸이_4MB를_넘으면_413/4MB+1_은_413` |
+| `env` | 호스트의 환경 변수를 컨테이너에 넘김 | `TestIsolation_uid_…` |
+| `tail` | 출력의 앞을 남김 | `TestIsolation_출력이_많으면_…` |
+| `trunc` | 출력을 자르지 않음 | 〃 |
+| `skipok` | 건너뜀을 통과로 | `TestJudge_판정의_표/건너뜀` ×2 · `/예상_실패` ×2 |
+| `expectedset` | 남는 이름을 보지 않음 | `TestJudge_판정의_표/남는_이름` |
+| `resultsym` | 결과 파일이 링크면 따라감 | `TestJudge_판정의_표/결과_파일이_일반_파일이_아님` |
+| `cancelleak` | 요청이 끊기면 지우지 않음 | `TestCleanup_클라이언트가_중간에_끊어도_…` |
+| `limit` | 하루 상한을 보지 않음 | `TestDailyLimit_…` |
+| `limitpersist` | 하루 수를 남기지 않음 | 〃 |
+| `overwrite` | 같은 경로에서 제출이 이김 | `TestRuns_테스트와_같은_경로의_…` |
+| `requestid` | 접속 줄에 추적 ID 를 싣지 않음 | `TestLogging_…` |
+| `logcontent` | 실행 줄에 제출 내용을 실음 | `TestLogging_…` |
+| `depth` | 깊이 32 → 64 | `TestRuns_틀린_입력…/깊이_33` |
+| `timelimit` | `time_limit_seconds` 0 을 받음 | `TestRuns_틀린_입력…/time_limit_seconds_0` · `/…_없음` |
+| `shm` | `IpcMode: none` 을 뺌(/dev/shm 64MB) | `TestIsolation_쓸_수_있는_곳은_work_tmp뿐이다` |
+| `workroot` | `/work` 를 1777 로 | 〃 |
+| `readonly` | 읽기 전용 루트를 끔 | 〃 |
+| `cap` | `CapDrop: ALL` 을 뺌 | `TestIsolation_uid_…` |
+| `root` | pytest 를 root 로 | `TestIsolation_uid_…` |
+
+**고친 것(고장 내기에서 드러난 테스트의 빈틈)**
+- `logcontent`: 처음에는 표지를 `notes.txt` 에만 넣어, 다른 파일의 내용을 싣는 구현을 놓쳤다 → 표지를 모든 제출 파일에 넣음.
+- `resultsym`: Docker 의 archive API 는 링크를 따라가지 않아, 링크를 "따라가는" 구현(예: `exec cat`)을 흉내 내도록 고장을 바꿔 확인했다 — 테스트는 그대로 잡았다.
+- 실측 중: 쓰기 탐침이 "만들고 쓰기"로 보다가 `/dev/mqueue`(만들기는 되고 쓰기는 안 되는 곳)를 놓쳤다 → "만들 수 있는가"로 바꿈(위 실측).
+
+## 명세가 모호했던 곳과 이 테스트의 해석
+
+- **tmpfs 작업 폴더 + 엔진 API 로 파일 넣기(§14)**: 실측 — `--tmpfs`(HostConfig.Tmpfs · `--mount type=tmpfs`)에는 archive API 로 넣을 수 없다(멈춘 컨테이너: "Could not find the file /work" · 읽기 전용 루트: "container rootfs is marked read-only" · 도는 컨테이너에 `--mount type=tmpfs`: 성공이라 답하지만 안에서 보이지 않음). tmpfs 를 쓰는 **볼륨**(local 드라이버 · `type=tmpfs`)은 **도는** 컨테이너에서만 보인다(멈추면 내용이 사라진다). 참조 구현은 "컨테이너를 대기 상태로 띄움 → archive 로 넣음 → exec 로 pytest → 결과를 archive 로 꺼냄 → 지움"으로 했다(exec 의 OOM 도 컨테이너의 `State.OOMKilled` 로 보인다). 테스트는 이 방법에 묶이지 않는다(HTTP 와 컨테이너 안의 실측만 본다).
+- **tests 경로의 자리**: P0 의 "제출물 위에 `tests/` 를 그대로 덮는다"를 "`tests/` 안의 상대 경로가 실행 폴더의 루트에 놓인다"로 읽었다(두 문제의 테스트가 `from counted import …` · `import closed_interval` 처럼 루트 이름으로 부른다).
+- **거절 이름의 깊이**: §14 는 `conftest.py` 만 "어느 깊이든"이라 했다 — 나머지 설정 파일 이름 · `*.pth` 도 어느 깊이든으로 정했다(하위 폴더의 `pytest.ini` 를 하나 시험한다).
+- **실패 · 빠짐이 함께일 때**: §14 는 우선을 정하지 않았다 — 이름의 대조(incomplete)를 먼저 했다(그래서 수집 오류는 `incomplete`).
+- **"응답은 64KB 이하"**: 응답 몸 전체가 아니라 `output` 칸(65,536바이트)으로 읽었다(메시지 4KB × 2,000개를 생각하면 몸 전체는 넘을 수 있다).
+- **`/dev/mqueue`**: §2 "쓸 수 있는 곳은 작업 폴더뿐"과 어긋나는 실측 — 허용 목록에 두었다(메인의 판정이 필요하면 탐침의 `ALLOWED_EXTRA` 에서 빼고 구현이 막게 한다).
+- **cgroup 탐침**: `memory.max` 등은 cgroup v2 · runc 를 전제한다 — gVisor(P9)에서는 다르게 보일 수 있다.
+
+## 확인하지 않은 것 · 하지 못한 것
+
+- gVisor(runsc)에서의 격리 시험(이 PC 에 없음 — P9).
+- 지우기가 3번 실패하는 경우의 `leaked_containers` 증가와 ERROR 로그(엔진의 지우기를 실패시킬 방법이 블랙박스에 없다 — 0 인 것만 본다).
+- 테스트별 시간 초과의 구분(§13 "테스트별 시간 초과를 구분해 보인다") — §14 · §15 의 응답 꼴에 칸이 없어 시험하지 않았다(LRU 의 conftest 처럼 문제가 스스로 걸면 `failed`).
+- "LAN 주소에만 묶는다" — 테스트는 127.0.0.1 로만 띄운다.
+- 하루의 경계(자정에 수가 0 이 되는가) · `RUNNER_DAILY_LIMIT` 의 기본값 500 · `/usage` 의 "최근 한 시간"의 경계.
+- 이미지 이름이 `runner-python:test` 가 아닌 기본값(`runner-python:1`)으로 뜨는 것.
+- 같은 프로세스 안의 조작(§13 ④ — 아래 한계).
+
+## 한계 (막지 않는 것 — 명세 §15 가 받아들임)
+
+- **§13 ④ 같은 프로세스 안에서 결과를 지어내는 코드**(풀이 모듈이 import 될 때 pytest 내부를 바꿈 · 결과 파일을 직접 쓰고 `os._exit` · `sys.modules` 바꾸기)는 **막지 못한다** — 테스트와 풀이가 한 프로세스에서 도는 한 구조의 한계이고 "주인만 쓴다"의 전제 아래 받아들인다. 그래서 이 길은 "막힌다"도 "막히지 않는다"도 테스트로 쓰지 않았다. 결과 파일 시험(깨짐 · 1MiB 초과 · 링크)은 이 한계를 막는 시험이 아니라 **러너가 이상한 결과 파일에 휘둘리지 않는지**(통과로 읽지 않는지)의 시험이다.
