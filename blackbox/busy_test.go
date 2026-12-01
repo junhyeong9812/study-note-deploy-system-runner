@@ -63,7 +63,9 @@ func TestDailyLimit_하루_상한을_넘으면_429_limit_reached이고_다시_�
 func TestRunnerError_이미지가_없으면_503_runner_error이고_받아오지_않는다(t *testing.T) {
 	missing := "runner-python:missing-" + randHex(4)
 	r := startRunner(t, func(env map[string]string) { env["RUNNER_IMAGE_PYTHON"] = missing })
-	if v := r.health(t)["image_present"]; v != false {
+	// /health 의 코드는 health_degraded_test.go 가 본다(§16: 이미지가 없으면 503) — 여기서는 image_present 만.
+	if _, m, _ := r.get(t, "/health", nil); m["image_present"] != false {
+		v := m["image_present"]
 		t.Fatalf("/health image_present = %v, want false", v)
 	}
 	var got runResp

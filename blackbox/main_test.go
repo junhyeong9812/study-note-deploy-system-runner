@@ -182,7 +182,8 @@ func baseEnv(stateDir string) map[string]string {
 	return env
 }
 
-// spawn 은 러너를 띄우고 /health 를 기다린다. env 의 값이 ""이면 그 변수를 넘기지 않는다.
+// spawn 은 러너를 띄우고 /health 가 답하기를(200 이나 503 — 명세 §16: 엔진에 닿지 못하거나 이미지가 없으면 503 degraded) 기다린다.
+// env 의 값이 ""이면 그 변수를 넘기지 않는다.
 func spawn(env map[string]string) (*runner, error) {
 	addr, err := freeAddr()
 	if err != nil {
@@ -218,14 +219,14 @@ func spawn(env map[string]string) (*runner, error) {
 		resp, err := http.Get("http://" + r.addr + "/health")
 		if err == nil {
 			resp.Body.Close()
-			if resp.StatusCode == 200 {
+			if resp.StatusCode == 200 || resp.StatusCode == 503 {
 				return r, nil
 			}
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 	r.stop()
-	return nil, fmt.Errorf("러너가 20초 안에 /health 에 200 을 내지 않았다: %s", tail(r.out.String(), 2000))
+	return nil, fmt.Errorf("러너가 20초 안에 /health 에 200 · 503 을 내지 않았다: %s", tail(r.out.String(), 2000))
 }
 
 func (r *runner) stop() {

@@ -1,6 +1,6 @@
 # TESTING — 러너의 블랙박스 테스트
 
-기준: 명세 `docs/cross-cutting/plans/2026-11-27/design-practice-lab/requirement-spec.md`(커밋 `efe58f1`) §2 · §5 · §13 · §14 · §15.
+기준: 명세 `docs/cross-cutting/plans/2026-11-27/design-practice-lab/requirement-spec.md`(커밋 `efe58f1`) §2 · §5 · §13 · §14 · §15 + **§16(리뷰 1차의 반영 — 앞 절과 어긋나면 §16 이 우선 · 12-01 에 테스트 15개를 더함)**.
 테스트는 러너를 **HTTP 로만** 본다(그리고 격리 · 뒷정리는 실제 Docker 로 센다). 구현을 보지 않고 명세에서 썼다.
 
 ## 돌리는 법
@@ -14,6 +14,7 @@ BLACKBOX_DOCKER_SOCKET=/path/docker.sock …                   # 러너에 RUNNE
 
 - 필요한 것: Go 1.23+, 실제 Docker(cgroup v2). **Docker 가 없으면 건너뛰지 않고 실패한다.**
 - `TestMain`: ① `docker version` ② 이미지 `runner-python:test` 를 `images/python` 에서 만든다(있으면 다시 쓴다) ③ `RUNNER_BIN` 이 없으면 `go build ./cmd/runner` ④ 끝나면 러너를 내리고 **러너의 표지(`runner.owner=study-note-runner`)가 붙은 컨테이너가 0** 인지, **테스트 동안 생긴 볼륨이 없는지** 본다(남았으면 실패).
+- 러너가 "떴다" = `/health` 가 **200 이나 503** 으로 답한다(§16: 엔진에 닿지 못하거나 이미지가 없으면 503 `degraded` — 그래도 떠 있다).
 - 러너는 `127.0.0.1:<빈 포트>` 에 §15 의 환경 변수로 띄운다: `RUNNER_ADDR` · `RUNNER_SECRET` · `RUNNER_SETTINGS_SECRET` · `RUNNER_IMAGE_PYTHON=runner-python:test` · `RUNNER_STATE_DIR=<임시>` · `RUNNER_DAILY_LIMIT=0`(끔) + 호스트 쪽 표지 `BLACKBOX_CANARY`(컨테이너로 새는지 본다). 대부분의 테스트는 공유 러너 하나를 쓰고, 상한 · 정리 · 이미지 없음 · 런타임 · 사용량 · 끝없는 출력 시험은 테스트마다 따로 띄운다.
 - 테스트는 차례로 돈다(`t.Parallel` 없음 — 러너는 동시에 하나만 돌린다).
 - 걸리는 시간: 이 PC(Docker 29.1.3 · cgroup v2 · runc)에서 참조 구현으로 약 3분 10초(192초). 가장 긴 것은 1분마다의 정리(최대 75초 기다림) · 시간 초과 시험들(각 11~14초).
@@ -29,9 +30,10 @@ BLACKBOX_DOCKER_SOCKET=/path/docker.sock …                   # 러너에 RUNNE
 | `time_limit_seconds` | 정수 1~300 | 필수(기본값 없음). 밖 · 없음 → 422 `bad_time_limit` |
 | `files` | `[{path, content_base64}]` | 제출물. 비어도 된다 |
 | `tests` | `[{path, content_base64}]` | 문제의 `tests/` 의 내용. 경로는 `tests/` **안에서의** 상대 경로이고 실행 폴더의 **루트**에 놓인다(P0 의 "제출물 위에 `tests/` 를 그대로 덮는다") |
-| `expected_tests` | `[이름…]` | judge: 필수 1~2,000개 · 같은 이름 두 번 · 빈 이름 → 422 `bad_expected_tests`. baseline: **주면** 422 `bad_expected_tests` |
+| `expected_tests` | `[이름…]` | judge: 필수 1~2,000개 · 같은 이름 두 번 · 빈 이름 → 422 `bad_expected_tests`. baseline: **주면**(`null` 도 준 것 — §16) 422 `bad_expected_tests` |
 | 그 밖의 칸 | — | 422 `unknown_field`(요청의 글이 이미지 · 명령 등을 바꾸지 못한다 — 모르는 칸은 받지 않는다) |
 
+- 몸을 다 받지 못하면(`Content-Length` 보다 적게 오고 끊김 — 읽기 실패) **400** `{"status":"invalid_input","reason":"bad_body"}` 이고 접속 줄의 `status` 도 400(§16).
 - 몸이 JSON 이 아니면 422 `bad_json`. 몸이 4MiB(4,194,304바이트)를 넘으면 **413 `{"status":"too_large"}`** — `Content-Length` 가 크면 몸을 다 읽지 않고 바로 낸다. 정확히 4MiB 는 받는다.
 - 크기의 단위: 256KB = 262,144바이트(base64 를 푼 뒤) · 2MB = 2,097,152바이트(제출 + 테스트의 합) · 파일 200개 = 제출 + 테스트의 수. **"까지"는 포함**(200개 · 262,144바이트 · 2,097,152바이트 · 깊이 32 · 300초 · 2,000개는 받는다).
 
@@ -56,6 +58,7 @@ BLACKBOX_DOCKER_SOCKET=/path/docker.sock …                   # 러너에 RUNNE
 
 - 마지막 조각이 `conftest.py` · `pytest.ini` · `pyproject.toml` · `tox.ini` · `setup.cfg` · `setup.py` · `pytest.py` · `sitecustomize.py` · `usercustomize.py` — **어느 깊이든**.
 - 마지막 조각이 `*.pth` — 어느 깊이든.
+- 마지막 조각이 `*.pyc` · `*.pyo` — 어느 깊이든(§16). 조각 하나가 `__pycache__` 인 경로(그 폴더 아래의 어떤 파일이든) — 어느 깊이든(§16). 내용이 UTF-8 이어도 거절한다(`not_utf8` 에 우연히 걸리는 것이 아니다).
 - 최상위 이름이 `_pytest` 또는 `pytest`(모듈 `pytest.py` 이거나 폴더 `pytest/`·`_pytest/`).
 - 최상위 이름이 테스트 쪽 최상위 이름과 같음 — 단 **경로까지 같으면 거절이 아니라 덮어쓰기**(예: 테스트에 `counted.py` 가 있을 때 제출의 `counted/__init__.py` 는 거절, 제출의 `counted.py` 는 덮인다).
 - 최상위 이름이 Python 3.12 의 `sys.stdlib_module_names` 에 있음(`json.py` · `os/…` · `random.py` · `importlib.py` …).
@@ -95,13 +98,14 @@ BLACKBOX_DOCKER_SOCKET=/path/docker.sock …                   # 러너에 RUNNE
 |---|---|---|
 | 없음 · XML 이 깨짐 · 1MiB(1,048,576바이트) 초과 · 일반 파일이 아님(링크 등) | `incomplete` | `no_result` |
 | 테스트 0개 | `incomplete` | `no_tests` |
-| 같은 이름이 두 번 이상 | `incomplete` | `duplicate_tests` |
+| 같은 이름이 두 번 이상(아래 teardown 의 예외를 뺀 것) | `incomplete` | `duplicate_tests` |
 | (judge) 기대한 이름이 결과에 없음 | `incomplete` | `missing_tests` |
 | (judge) 기대하지 않은 이름이 결과에 있음 | `incomplete` | `unexpected_tests` |
 | 실패 · 오류가 하나라도 | `failed` | (빔) |
 | 건너뜀 · xfail 이 하나라도 | `incomplete` | `skipped` |
 | 그 밖(전부 통과) | `passed` | (빔) |
 
+- **teardown 의 예외(§16)**: 같은 이름이 둘이고 **그 하나가 pytest 의 teardown 오류**(`<error message="failed on teardown …">`)이면 중복이 아니라 그 테스트의 한 줄로 합친다 — `outcome` 은 `error`(본문이 통과했든 실패했든) · 그래서 `status` 는 `failed`(baseline 도 `passed` 가 아니다). 그 밖의 중복은 `duplicate_tests`.
 - 위 표는 **위에서부터** 본다 — 이름이 맞지 않으면 실패가 있어도 `incomplete`(예: 풀이의 문법 오류로 수집 오류가 나면 `incomplete`).
 - 스스로 SIGKILL 을 맞은 실행(137 · 시간 초과도 OOM 도 아님)은 결과 파일이 없으므로 `incomplete`/`no_result`.
 
@@ -113,11 +117,19 @@ BLACKBOX_DOCKER_SOCKET=/path/docker.sock …                   # 러너에 RUNNE
 | 몸 > 4MiB | 413 | `{"status":"too_large"}` |
 | 도는 중 | 429 | `{"status":"busy"}` — 기다리지 않는다 · 컨테이너를 띄우지 않는다 |
 | 하루 상한 | 429 | `{"status":"limit_reached"}` — 컨테이너를 띄우지 않는다 |
-| 이미지 없음 · 엔진이 거절(모르는 런타임 등) | 503 | `{"status":"runner_error", …}` — 이미지를 받아 오지 않는다 |
+| 이미지 없음 · 엔진이 거절(모르는 런타임 등) · 엔진의 응답을 잃음 · exec 의 출력 스트림이 틀 중간에서 끊김 | 503 | `{"status":"runner_error", …}` — 이미지를 받아 오지 않는다 |
+| 러너가 내려가는 중(SIGTERM)이라 끊긴 실행 | 503 | `{"status":"runner_error","reason":"shutting_down", …}` — 빈 몸이 아니다(§16). 클라이언트가 끊은 실행만 응답 없이 끝낸다 |
+| 몸을 다 받지 못함 | 400 | `{"status":"invalid_input","reason":"bad_body"}` |
 
-### `GET /health` (비밀값 없이 · 200)
+- 테스트가 끝난 뒤 **결과를 꺼내다 기한(`time_limit_seconds` + 준비 여유)이 지나면** `runner_error` 가 아니라 `timeout`(§16).
 
-`{"status":"ok","running":<지금 도는 수>,"runtime":<위의 runtime>,"image_present":<bool>,"leaked_containers":<지우지 못한 수>}`
+### `GET /health` (비밀값 없이 · 200 또는 503 — §16)
+
+`{"status":"ok"|"degraded","running":<지금 도는 수>,"runtime":<위의 runtime>,"engine_reachable":<bool>,"image_present":<bool>,"leaked_containers":<지우지 못한 수>,"own_containers":<수>}`
+
+- 엔진에 닿지 못하거나(`engine_reachable: false`) 이미지가 없으면(`image_present: false`) **503** · `status: "degraded"`. 둘 다 참이면 200 · `ok`.
+- `own_containers` = **`/health` 를 부른 그때 엔진에 있는 자기 표지(`runner.owner=study-note-runner`)의 컨테이너 수**(멈춘 것 · 러너가 만들지 않은 것 · 다시 뜨기 전의 고아 포함). 테스트는 하나를 더 만들고 10초 안에 1 늘기를 기다린다.
+- `leaked_containers`: 지우기가 세 번 실패한 컨테이너의 수(§15) — 그때 러너의 출력(표준 출력 · 표준 오류 어느 쪽이든)에 `ERROR` 가 든 줄이 나온다.
 
 ### `GET /usage` (머리글 `X-Runner-Settings-Secret` = `RUNNER_SETTINGS_SECRET` · 그 밖 401)
 
@@ -127,6 +139,11 @@ BLACKBOX_DOCKER_SOCKET=/path/docker.sock …                   # 러너에 RUNNE
 
 `RUNNER_DAILY_LIMIT`(기본 500 · `0` 은 끔). 세는 것은 위의 "실행 수". 수는 `RUNNER_STATE_DIR` 에 남겨 **러너를 다시 띄워도 이어진다**(파일의 꼴은 구현이 정한다).
 
+### 상태 폴더 `RUNNER_STATE_DIR` (§16 뜰 때의 검사)
+
+- 쓸 수 없으면(읽기 전용 권한의 폴더) 러너는 **뜨지 않는다** — 5초 안에 0 이 아닌 코드로 끝나고, 출력에 까닭 한 줄(그 폴더의 경로나 `RUNNER_STATE_DIR` 을 담는다).
+- 상태 폴더에 잠금을 잡는다 — 같은 폴더를 쓰는 **둘째 러너는 5초 안에 0 이 아닌 코드로 끝나고**, 첫째는 멀쩡하다. 첫째가 내려가면(SIGTERM) 그 폴더로 다시 뜬다.
+
 ### 컨테이너의 표지 · 이름
 
 - 러너가 만드는 컨테이너에는 표지 `runner.owner=study-note-runner` 와 `runner.created=<만든 시각의 유닉스 초(10진)>` 를 붙인다. 이름은 `runner-` 로 시작한다.
@@ -135,7 +152,7 @@ BLACKBOX_DOCKER_SOCKET=/path/docker.sock …                   # 러너에 RUNNE
 
 ### 로그
 
-- 접속 줄: 요청마다 한 줄, `X-Request-Id`(받은 값 — `[A-Za-z0-9._-]{1,128}` 이 아니거나 없으면 러너가 만든다)를 싣는다. 응답 머리글에도 같은 `X-Request-Id` 를 돌려준다.
+- 접속 줄: 요청마다 **통신 규약의 JSON 한 줄**(`request_id` · `status` = 실제로 보낸 HTTP 상태 — §16 "접속 줄의 상태가 실제와 같다"), `X-Request-Id`(받은 값 — `[A-Za-z0-9._-]{1,128}` 이 아니거나 없으면 러너가 만든다)를 싣는다. 응답 머리글에도 같은 `X-Request-Id` 를 돌려준다.
 - 실행 줄: 실행마다 한 줄, 같은 추적 ID 와 `status` 의 낱말(`passed` 등)을 싣는다. **제출의 내용은 싣지 않는다.** 표준 출력 · 표준 오류 어느 쪽이든 된다.
 
 ### 컨테이너 안 (탐침이 실측으로 본다)
@@ -190,6 +207,36 @@ BLACKBOX_DOCKER_SOCKET=/path/docker.sock …                   # 러너에 RUNNE
 | logging_test.go | `TestLogging_추적_ID를_접속_줄과_실행_줄에_싣고_제출의_내용은_싣지_않는다` | §14 로그 · 관측 |
 | real_test.go | `TestRealProblems_모범_답안은_passed_시작_코드는_failed`(경계 찾기 · LRU) | §5 문제 · §14 P1-1 |
 
+**§16 으로 더한 것(12-01 · 최상위 15개 — 합 48개)**
+
+| 파일 | 테스트 | 지키는 명세(§16 의 줄) |
+|---|---|---|
+| shutdown_test.go | `TestShutdown_SIGTERM이면_도는_실행은_503_runner_error_shutting_down이고_컨테이너와_볼륨이_남지_않는다` | 끊긴 까닭을 가른다(SIGTERM) · §2 남기지 않는다 |
+| | `TestRuns_몸을_보내다_끊기면_400_bad_body이고_접속_줄의_상태도_400` | 끊긴 까닭을 가른다(몸을 읽다 실패) |
+| statedir_test.go | `TestStartup_상태_폴더에_쓸_수_없으면_뜨지_않고_까닭을_한_줄_남긴다` | 뜰 때의 검사(쓸 수 없음) |
+| | `TestStartup_같은_상태_폴더의_둘째_러너는_뜨지_않고_첫째가_내려가면_다시_뜬다` | 뜰 때의 검사(잠금 파일) |
+| health_degraded_test.go | `TestHealth_엔진에_닿지_못하면_503_degraded이고_engine_reachable_false` | 헬스가 거짓 정상을 말하지 않는다 |
+| | `TestHealth_이미지가_없으면_503_degraded이고_image_present_false` | 〃 |
+| | `TestHealth_정상이면_200_ok이고_own_containers는_엔진에_있는_자기_표지의_컨테이너_수` | 〃 · `own_containers` |
+| teardown_test.go | `TestJudge_fixture_정리의_실패는_중복이_아니라_그_테스트의_error로_합쳐_failed`((가) · (나) × judge · baseline + 대조 `dup`) | teardown 의 실패 |
+| bytecode_reject_test.go | `TestRuns_바이트코드_파일과_pycache_폴더는_어느_깊이든_rejected`(6가지) | 거절 목록 |
+| | `TestRuns_baseline에_expected_tests_null을_주면_422_bad_expected_tests` | baseline 에 `expected_tests: null` |
+| engine_fault_test.go | `TestFaultEngine_고장_없이_넘기면_작은_통과_문제가_그대로_passed` | (가짜 엔진 자체의 검증 — 아래 넷의 대조군) |
+| | `TestEngineFault_볼륨_만들기의_응답을_잃어도_runner_error이고_그_볼륨을_지운다` | 엔진이 탈 났을 때(볼륨의 응답을 잃음) |
+| | `TestEngineFault_결과를_꺼내다_기한이_지나면_runner_error가_아니라_timeout` | 〃(결과 꺼내기의 기한) |
+| | `TestEngineFault_출력_스트림이_틀_중간에서_끊기면_runner_error` | 〃(틀 중간에서 끊김) |
+| | `TestEngineFault_지우기가_계속_실패하면_leaked_containers가_늘고_ERROR_줄이_나온다` | 〃(지우기 세 번 실패) · §15 뒷정리 |
+
+- §16 "최근 한 시간은 자정을 넘어도 맞다"는 **블랙박스로 볼 수 없다 — 구현 워커가 단위 테스트로**: 상태 폴더의 하루 파일의 꼴은 러너의 속(TESTING "하루 실행 수": 파일의 꼴은 구현이 정한다)이라 테스트가 어제 파일을 짜 넣을 수 없고, 시계를 자정 근처로 옮길 수도 없다.
+
+### 고장을 끼워 넣는 가짜 엔진 (`faultengine_test.go`)
+
+- 임시 폴더의 유닉스 소켓으로 듣고, 요청을 진짜 Docker 소켓(`BLACKBOX_DOCKER_SOCKET` · 없으면 `/var/run/docker.sock`)으로 그대로 넘긴다. 러너를 `RUNNER_DOCKER_SOCKET=<그 소켓>` 으로 띄운다. 표준 라이브러리만.
+- 연결을 가로채는 응답(101 · `exec/{id}/start` · `containers/{id}/attach` 의 길이 없는 200)은 머리를 쓴 뒤 날것 그대로 양쪽으로 흘린다.
+- 고장 넷(그 요청에만): `volume-drop`(`POST /volumes/create` 를 넘긴 뒤 응답을 버리고 연결을 닫는다) · `archive-hold`(`GET /containers/{id}/archive` 를 부른 쪽이 끊을 때까지 · 최대 90초 붙잡는다) · `exec-cut`(exec 의 다중화 스트림에서 몸이 2바이트 이상인 첫 틀의 몸 절반만 보내고 끊는다) · `delete-500`(`DELETE /containers/{id}` 에 엔진에 넘기지 않고 늘 500).
+- 각 테스트는 고장이 **실제로 끼워졌는지**(가짜 엔진의 수)를 먼저 보고, 아니면 "전제가 틀렸다"로 실패한다(러너가 그 요청을 쓰지 않게 바뀌면 테스트를 다시 봐야 한다 — 조용히 초록이 되지 않는다).
+- 볼륨은 가짜 엔진이 엔진의 답에서 본 이름으로 센다(호스트의 다른 이름 없는 볼륨과 섞이지 않게). 테스트가 끝나면 고장을 풀고, 남은 `runner-` 컨테이너 · 볼륨을 직접 지운다(`removeLeftoversAfter`).
+
 `TestMain` 이 끝에 보는 것: 러너의 표지가 붙은 컨테이너 0 · 새 볼륨 0(§2 "컨테이너와 그 파일을 남기지 않는다").
 
 ### testdata
@@ -219,6 +266,28 @@ BLACKBOX_DOCKER_SOCKET=/path/docker.sock …                   # 러너에 RUNNE
 |---|---|---|---|
 | 참조 구현(`RUNNER_BIN=…`) | 통과 33 · 실패 0 | 통과 130 · 실패 0 | 0 |
 | `work/` 의 뼈대(`panic("not implemented")`) | 통과 0 · 실패 33 | 실패 33(하위는 시작 전에 멈춤) | 0 |
+
+**§16 의 15개 — 고치기 전의 구현(`current-runner`)에서(12-01 · 전체 252초 · 기존 33 통과 · 건너뜀 0 · 끝 검사에 남은 것 0)**
+
+| 테스트 | 결과 | 까닭 |
+|---|---|---|
+| `TestShutdown_SIGTERM…` | 빨강 | 200 · 빈 몸(JSON 이 아니다) |
+| `TestRuns_몸을_보내다_끊기면…` | 빨강 | 접속 줄 status 200 · 응답 200 빈 몸 |
+| `TestStartup_상태_폴더에_쓸_수_없으면…` | 빨강 | 5초 넘게 떠 있었다 |
+| `TestStartup_같은_상태_폴더의_둘째…` | 빨강 | 둘째가 5초 넘게 떠 있었다 |
+| `TestHealth_엔진에_닿지_못하면…` | 빨강 | 200 `ok` · `engine_reachable` 없음 |
+| `TestHealth_이미지가_없으면…` | 빨강 | 200 `ok` |
+| `TestHealth_정상이면…own_containers…` | 빨강 | `engine_reachable` 없음(`own_containers` 까지 가지 못함) |
+| `TestJudge_fixture_정리의_실패…` | 빨강 — (나) 2가지 | `incomplete/duplicate_tests`. **(가) 2가지와 대조(`dup`)는 초록** — 본문이 통과한 teardown 실패는 지금도 합쳐 `failed` · `error` 로 낸다(이미 지킨다) |
+| `TestRuns_바이트코드_…`(6가지) | 빨강 전부 | 거절하지 않고 컨테이너를 띄운다 |
+| `TestRuns_baseline에_expected_tests_null…` | 빨강 | 컨테이너를 띄운다(null 을 "주지 않음"으로 읽음) |
+| `TestFaultEngine_고장_없이…` | 초록 | 대조군 — 가짜 엔진이 그대로 넘긴다(hijack 포함) |
+| `TestEngineFault_볼륨_만들기의_응답을_잃어도…` | 빨강 | `runner_error` 는 맞으나 볼륨 `runner-work-…` 가 10초 뒤에도 남았다 |
+| `TestEngineFault_결과를_꺼내다_기한이…` | 빨강 | `runner_error`(503) |
+| `TestEngineFault_출력_스트림이_틀_중간에서…` | 빨강 | `passed`(조용히 정상) |
+| `TestEngineFault_지우기가_계속_실패하면…` | 초록 | 지금도 `leaked_containers` ≥ 1 · ERROR 줄을 낸다(§16 "P1-2 에서 코드로만 본 것" — 이제 실측으로 지킨다) |
+
+- 고친 러너에서 초록이 될 수 있는가(테스트의 잘못으로 영영 빨강이 아닌가): 가짜 엔진은 대조군이 초록 · 고장 테스트는 고장이 실제로 끼워졌는지를 먼저 본다 · teardown (나)의 응답에 `failed on teardown with "RuntimeError: …"` 꼴의 `error` 줄이 실제로 있다(합칠 재료가 있다) · 헬스 · 시작 테스트는 하니스가 503 도 "떴다"로 본다.
 
 ## 고장 내기 (참조 구현의 줄을 하나씩 고장 내고 관련 테스트만 돌림)
 
@@ -284,7 +353,9 @@ BLACKBOX_DOCKER_SOCKET=/path/docker.sock …                   # 러너에 RUNNE
 ## 확인하지 않은 것 · 하지 못한 것
 
 - gVisor(runsc)에서의 격리 시험(이 PC 에 없음 — P9).
-- 지우기가 3번 실패하는 경우의 `leaked_containers` 증가와 ERROR 로그(엔진의 지우기를 실패시킬 방법이 블랙박스에 없다 — 0 인 것만 본다).
+- ~~지우기가 3번 실패하는 경우의 `leaked_containers` 증가와 ERROR 로그~~ → 12-01 가짜 엔진으로 본다(`TestEngineFault_지우기가_…`). "세 번"의 수 자체는 보지 않는다(1 이상 · ERROR 줄만).
+- 최근 한 시간이 자정을 넘는 경우(§16) — 위 "§16 으로 더한 것"의 끝.
+- SIGKILL 로 죽은 러너의 잠금이 풀리는가(SIGTERM 으로 내린 뒤 다시 뜨는 것만 본다).
 - 테스트별 시간 초과의 구분(§13 "테스트별 시간 초과를 구분해 보인다") — §14 · §15 의 응답 꼴에 칸이 없어 시험하지 않았다(LRU 의 conftest 처럼 문제가 스스로 걸면 `failed`).
 - "LAN 주소에만 묶는다" — 테스트는 127.0.0.1 로만 띄운다.
 - 하루의 경계(자정에 수가 0 이 되는가) · `RUNNER_DAILY_LIMIT` 의 기본값 500 · `/usage` 의 "최근 한 시간"의 경계.
