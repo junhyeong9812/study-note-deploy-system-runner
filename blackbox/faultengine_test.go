@@ -35,10 +35,16 @@ const (
 	faultImageHold  = "image-hold"  // 첫 GET /images/{name}/json 하나를 엔진에 넘기지 않고, 부른 쪽이 끊을 때까지(최대 90초) 붙잡는다
 	faultInfoHold   = "info-hold"   // GET /info 를 모두 같은 꼴로 붙잡는다(켠 동안)
 	faultDeleteSlow = "delete-slow" // DELETE /containers/{id} 마다 deleteDelay 만큼 늦춘 뒤 넘긴다(그 사이에 부른 쪽이 끊으면 넘기지 않는다)
+
+	// §18 로 더한 것.
+	faultCreateLate = "create-late" // POST /containers/create 를 createDelay 만큼 늦춘 뒤, 부른 쪽이 끊었어도 엔진에 넘긴다
 )
 
 // deleteDelay 는 delete-slow 가 지우기 하나를 늦추는 시간.
 const deleteDelay = 2 * time.Second
+
+// createDelay 는 create-late 가 컨테이너 만들기를 늦추는 시간(러너의 자체 기한 15초보다 길게 — README "준비 단계의 끊김").
+const createDelay = 20 * time.Second
 
 var (
 	apiVersion   = regexp.MustCompile(`^/v[0-9]+\.[0-9]+`)
@@ -159,6 +165,7 @@ func (e *faultEngine) active(method, path string) string {
 	case f == faultDelete500 && method == "DELETE" && reContainer.MatchString(path):
 	case f == faultDeleteSlow && method == "DELETE" && reContainer.MatchString(path):
 	case f == faultInfoHold && method == "GET" && path == "/info":
+	case f == faultCreateLate && method == "POST" && path == "/containers/create":
 	case f == faultImageHold && method == "GET" && reImageJSON.MatchString(path):
 		e.mu.Lock()
 		first := e.hits[f] == 0 // 첫 하나만 붙잡는다(뒤의 /health 등은 그대로 넘긴다)
@@ -259,6 +266,41 @@ func (e *faultEngine) handle(c net.Conn) {
 			e.hits["delete-slow-forwarded"]++
 			e.mu.Unlock()
 			e.record(fmt.Sprintf("%s %s → %d (%v 늦춤)", req.Method, path, resp.StatusCode, deleteDelay))
+			resp.Close = true
+			_ = resp.Write(c)
+			return
+		}
+		if fault == faultCreateLate {
+			body, _ := io.ReadAll(req.Body)
+			gone := clientGone(cbr)
+			select {
+			case <-e.release:
+				return
+			case <-time.After(createDelay):
+			}
+			cut := ""
+			select {
+			case <-gone:
+				cut = " · 부른 쪽은 이미 끊음"
+			default:
+			}
+			req.Body = io.NopCloser(bytes.NewReader(body))
+			req.ContentLength = int64(len(body))
+			req.Close = true
+			if err := req.Write(up); err != nil {
+				return
+			}
+			resp, err := http.ReadResponse(ubr, req)
+			if err != nil {
+				return
+			}
+			e.mu.Lock()
+			e.hits["create-late-forwarded"]++
+			if resp.StatusCode == http.StatusCreated {
+				e.hits["create-late-created"]++
+			}
+			e.mu.Unlock()
+			e.record(fmt.Sprintf("%s %s?%s → %d (%v 늦춰 넘김%s — 고장)", req.Method, path, req.URL.RawQuery, resp.StatusCode, createDelay, cut))
 			resp.Close = true
 			_ = resp.Write(c)
 			return
