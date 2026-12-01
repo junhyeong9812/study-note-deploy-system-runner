@@ -30,13 +30,22 @@ const (
 	faultArchiveHold = "archive-hold" // GET /containers/{id}/archive 를 부른 쪽이 끊을 때까지(최대 90초) 붙잡는다
 	faultExecCut     = "exec-cut"     // exec 의 출력 스트림을 틀(8바이트 머리 + 몸)의 몸 중간에서 끊는다
 	faultDelete500   = "delete-500"   // DELETE /containers/{id} 에 늘 500 으로 답한다(엔진에 넘기지 않는다)
+
+	// §17 로 더한 것.
+	faultImageHold  = "image-hold"  // 첫 GET /images/{name}/json 하나를 엔진에 넘기지 않고, 부른 쪽이 끊을 때까지(최대 90초) 붙잡는다
+	faultInfoHold   = "info-hold"   // GET /info 를 모두 같은 꼴로 붙잡는다(켠 동안)
+	faultDeleteSlow = "delete-slow" // DELETE /containers/{id} 마다 deleteDelay 만큼 늦춘 뒤 넘긴다(그 사이에 부른 쪽이 끊으면 넘기지 않는다)
 )
+
+// deleteDelay 는 delete-slow 가 지우기 하나를 늦추는 시간.
+const deleteDelay = 2 * time.Second
 
 var (
 	apiVersion   = regexp.MustCompile(`^/v[0-9]+\.[0-9]+`)
 	reArchive    = regexp.MustCompile(`^/containers/[^/]+/archive$`)
 	reExecStart  = regexp.MustCompile(`^/exec/[^/]+/start$`)
 	reContainer  = regexp.MustCompile(`^/containers/[^/]+$`)
+	reImageJSON  = regexp.MustCompile(`^/images/.+/json$`)
 	reHijackPath = regexp.MustCompile(`^/(exec/[^/]+/start|containers/[^/]+/attach)$`)
 )
 
@@ -51,6 +60,29 @@ type faultEngine struct {
 	log     []string       // "METHOD 경로 → 코드" (실패 메시지에 싣는다)
 	volumes []string       // 엔진이 만들었다고 답한 볼륨의 이름(응답을 버린 것 포함)
 	release chan struct{}
+	relOnce sync.Once
+}
+
+// unhold 는 붙잡고 있는 요청을 모두 놓는다(여러 번 불러도 된다).
+func (e *faultEngine) unhold() { e.relOnce.Do(func() { close(e.release) }) }
+
+// logLen 은 지금까지 본 요청의 줄 수(끊은 그때 러너가 어디까지 갔는지 적는 데 쓴다).
+func (e *faultEngine) logLen() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.log)
+}
+
+// lastCall 은 마지막으로 본 요청의 줄.
+func (e *faultEngine) lastCall() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for i := len(e.log) - 1; i >= 0; i-- {
+		if !strings.HasPrefix(e.log[i], "  ") {
+			return e.log[i]
+		}
+	}
+	return "(없음)"
 }
 
 // upstreamSocket 은 진짜 Docker 소켓(BLACKBOX_DOCKER_SOCKET · 없으면 기본).
@@ -78,7 +110,7 @@ func newFaultEngine(t *testing.T, fault string) *faultEngine {
 	}
 	go e.serve()
 	t.Cleanup(func() {
-		close(e.release)
+		e.unhold()
 		e.ln.Close()
 		os.RemoveAll(d)
 	})
@@ -125,6 +157,19 @@ func (e *faultEngine) active(method, path string) string {
 	case f == faultArchiveHold && method == "GET" && reArchive.MatchString(path):
 	case f == faultExecCut && method == "POST" && reExecStart.MatchString(path):
 	case f == faultDelete500 && method == "DELETE" && reContainer.MatchString(path):
+	case f == faultDeleteSlow && method == "DELETE" && reContainer.MatchString(path):
+	case f == faultInfoHold && method == "GET" && path == "/info":
+	case f == faultImageHold && method == "GET" && reImageJSON.MatchString(path):
+		e.mu.Lock()
+		first := e.hits[f] == 0 // 첫 하나만 붙잡는다(뒤의 /health 등은 그대로 넘긴다)
+		if first {
+			e.hits[f]++
+		}
+		e.mu.Unlock()
+		if !first {
+			return faultNone
+		}
+		return f
 	default:
 		return faultNone
 	}
@@ -132,6 +177,18 @@ func (e *faultEngine) active(method, path string) string {
 	e.hits[f]++
 	e.mu.Unlock()
 	return f
+}
+
+// clientGone 은 부른 쪽이 연결을 끊으면 닫히는 채널(다음 요청이 오면 닫히지 않는다 — Peek 은 읽은 것을 남긴다).
+// 이것을 부른 뒤에는 cbr 을 다시 읽지 않는다(연결을 닫고 끝낸다).
+func clientGone(cbr *bufio.Reader) <-chan struct{} {
+	gone := make(chan struct{})
+	go func() {
+		if _, err := cbr.Peek(1); err != nil {
+			close(gone)
+		}
+	}()
+	return gone
 }
 
 func (e *faultEngine) serve() {
@@ -167,6 +224,44 @@ func (e *faultEngine) handle(c net.Conn) {
 			fmt.Fprintf(c, "HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", len(msg), msg)
 			e.record(fmt.Sprintf("%s %s → 500 (고장)", req.Method, path))
 			continue
+		}
+		if fault == faultImageHold || fault == faultInfoHold {
+			_, _ = io.Copy(io.Discard, req.Body)
+			e.record(fmt.Sprintf("%s %s → 붙잡음(고장 — 엔진에 넘기지 않는다)", req.Method, path))
+			select {
+			case <-clientGone(cbr):
+				e.record("  ↳ 부른 쪽이 끊음")
+			case <-e.release:
+			case <-time.After(90 * time.Second):
+			}
+			return
+		}
+		if fault == faultDeleteSlow {
+			_, _ = io.Copy(io.Discard, req.Body)
+			select {
+			case <-clientGone(cbr):
+				e.record(fmt.Sprintf("%s %s → 늦추는 사이에 부른 쪽이 끊음 — 넘기지 않음(고장)", req.Method, path))
+				return
+			case <-e.release:
+				return
+			case <-time.After(deleteDelay):
+			}
+			req.Body = http.NoBody
+			req.Close = true
+			if err := req.Write(up); err != nil {
+				return
+			}
+			resp, err := http.ReadResponse(ubr, req)
+			if err != nil {
+				return
+			}
+			e.mu.Lock()
+			e.hits["delete-slow-forwarded"]++
+			e.mu.Unlock()
+			e.record(fmt.Sprintf("%s %s → %d (%v 늦춤)", req.Method, path, resp.StatusCode, deleteDelay))
+			resp.Close = true
+			_ = resp.Write(c)
+			return
 		}
 		if err := req.Write(up); err != nil {
 			return
