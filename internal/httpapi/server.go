@@ -1,0 +1,225 @@
+// Package httpapi 는 러너의 길(POST /runs · GET /health · GET /usage)과 접속 줄을 둔다(명세 §14 · TESTING.md "정한 것").
+package httpapi
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"strconv"
+	"sync/atomic"
+	"time"
+
+	"runner/internal/execution"
+	"runner/internal/submission"
+	"runner/internal/usage"
+	"runner/internal/verdict"
+)
+
+// MaxRequestBodyBytes 는 요청 몸의 상한(명세 §15 — 넘으면 413, 다 읽지 않는다).
+const MaxRequestBodyBytes = 4 << 20
+
+// Server 는 러너의 HTTP 처리.
+type Server struct {
+	RunSecret      string
+	SettingsSecret string // 비면 /usage 는 늘 401
+	Runtime        func(ctx context.Context) string
+	Executor       *execution.Executor
+	Cleaner        *execution.Cleaner
+	Usage          *usage.Counter
+	Logger         *log.Logger // 실행 줄 · 오류 줄(표준 오류)
+
+	running atomic.Int32 // 지금 도는 실행의 수(0 또는 1)
+}
+
+// Handler 는 길과 접속 줄의 감싸개를 묶는다.
+func (server *Server) Handler(accessLog io.Writer) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /runs", server.handleRuns)
+	mux.HandleFunc("GET /health", server.handleHealth)
+	mux.HandleFunc("GET /usage", server.handleUsage)
+	return withAccessLog(mux, accessLog)
+}
+
+func writeJSON(writer http.ResponseWriter, status int, body any) {
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		status, encoded = http.StatusInternalServerError, []byte(`{"status":"runner_error"}`)
+	}
+	writer.Header().Set("Content-Type", "application/json")
+	writer.Header().Set("Content-Length", strconv.Itoa(len(encoded)))
+	writer.WriteHeader(status)
+	_, _ = writer.Write(encoded)
+}
+
+// refuseBeforeBody 는 몸을 읽지 않고 답한다 — 연결을 닫아 남은 몸을 받지 않는다.
+func refuseBeforeBody(writer http.ResponseWriter, status int, statusWord string) {
+	writer.Header().Set("Connection", "close")
+	writeJSON(writer, status, map[string]string{"status": statusWord})
+}
+
+func secretMatches(given, configured string) bool {
+	if configured == "" || given == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(given), []byte(configured)) == 1
+}
+
+// runResponse 는 실행한 요청의 응답(TESTING.md "응답").
+type runResponse struct {
+	Status           string               `json:"status"`
+	Reason           string               `json:"reason"`
+	Detail           string               `json:"detail,omitempty"`
+	Tests            []verdict.TestResult `json:"tests"`
+	Output           string               `json:"output"`
+	OutputTruncated  bool                 `json:"output_truncated"`
+	DurationSeconds  float64              `json:"duration_seconds"`
+	OverwrittenPaths []string             `json:"overwritten_paths"`
+	Runtime          string               `json:"runtime"`
+	Notice           string               `json:"notice"`
+}
+
+func (server *Server) handleRuns(writer http.ResponseWriter, request *http.Request) {
+	// 비밀값은 몸을 읽기 전에 본다(명세 §14).
+	if !secretMatches(request.Header.Get("X-Runner-Secret"), server.RunSecret) {
+		refuseBeforeBody(writer, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	if request.ContentLength > MaxRequestBodyBytes {
+		refuseBeforeBody(writer, http.StatusRequestEntityTooLarge, "too_large")
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(writer, request.Body, MaxRequestBodyBytes))
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			refuseBeforeBody(writer, http.StatusRequestEntityTooLarge, "too_large")
+			return
+		}
+		server.Logger.Printf("WARN %s:runner:몸을 읽지 못했다: %v", requestIDOf(request), err)
+		return
+	}
+
+	parsed, invalid := submission.Parse(body)
+	if invalid != nil {
+		writeJSON(writer, http.StatusUnprocessableEntity, map[string]string{"status": "invalid_input", "reason": string(invalid.Reason), "detail": invalid.Detail})
+		return
+	}
+	if rejected := parsed.RejectedPaths(); len(rejected) > 0 {
+		writeJSON(writer, http.StatusUnprocessableEntity, map[string]any{"status": "rejected", "rejected_paths": rejected})
+		return
+	}
+	// 동시에 하나 — 기다리게 하지 않는다(명세 §2 · §14).
+	if !server.running.CompareAndSwap(0, 1) {
+		writeJSON(writer, http.StatusTooManyRequests, map[string]string{"status": "busy"})
+		return
+	}
+	defer server.running.Store(0)
+	server.execute(writer, request, parsed)
+}
+
+func (server *Server) execute(writer http.ResponseWriter, request *http.Request, parsed *submission.Submission) {
+	requestID := requestIDOf(request)
+	runtime := server.Runtime(request.Context())
+	respond := func(status int, result execution.Result) {
+		tests := result.Tests
+		if tests == nil {
+			tests = []verdict.TestResult{}
+		}
+		writeJSON(writer, status, runResponse{
+			Status: result.Status, Reason: result.Reason, Detail: result.Detail, Tests: tests,
+			Output: result.Output, OutputTruncated: result.OutputTruncated, DurationSeconds: result.Duration.Seconds(),
+			OverwrittenPaths: parsed.OverwrittenPaths(), Runtime: runtime, Notice: execution.Notice,
+		})
+	}
+
+	// 끝의 차례(TESTING.md "판정"): 하루 상한(429) → 러너의 오류(503). 바쁨은 부르는 쪽이 먼저 봤다.
+	reached, err := server.Usage.LimitReached()
+	if err != nil {
+		server.Logger.Printf("ERROR %s:runner:실행 status=runner_error reason=state_error %v", requestID, err)
+		respond(http.StatusServiceUnavailable, execution.Result{Status: verdict.StatusRunnerError, Reason: "state_error", Detail: "하루 수를 읽지 못했다"})
+		return
+	}
+	if reached {
+		writeJSON(writer, http.StatusTooManyRequests, map[string]string{"status": "limit_reached"})
+		return
+	}
+	present, err := server.Executor.ImagePresent(request.Context())
+	if err != nil || !present {
+		detail := "이미지 " + server.Executor.Image + " 가 엔진에 없다(받아 오지 않는다)"
+		reason := "image_missing"
+		if err != nil {
+			detail, reason = "이미지 조회: "+err.Error(), "engine_error"
+		}
+		server.Logger.Printf("ERROR %s:runner:실행 status=runner_error reason=%s %s", requestID, reason, detail)
+		respond(http.StatusServiceUnavailable, execution.Result{Status: verdict.StatusRunnerError, Reason: reason, Detail: detail})
+		return
+	}
+	if err := server.Usage.Start(); err != nil {
+		if errors.Is(err, usage.ErrLimitReached) {
+			writeJSON(writer, http.StatusTooManyRequests, map[string]string{"status": "limit_reached"})
+			return
+		}
+		server.Logger.Printf("ERROR %s:runner:실행 status=runner_error reason=state_error %v", requestID, err)
+		respond(http.StatusServiceUnavailable, execution.Result{Status: verdict.StatusRunnerError, Reason: "state_error", Detail: "하루 수를 기록하지 못했다"})
+		return
+	}
+
+	result := server.Executor.Run(request.Context(), parsed)
+	statusWord := result.Status
+	if result.Cancelled {
+		statusWord = "cancelled"
+	}
+	if err := server.Usage.Finish(statusWord); err != nil {
+		server.Logger.Printf("ERROR %s:runner:실행의 결과를 기록하지 못했다: %v", requestID, err)
+	}
+	// 실행 줄: 결과 · 걸린 시간 · 파일 수 — 제출의 내용은 싣지 않는다.
+	level := "INFO"
+	if result.Status == verdict.StatusRunnerError && !result.Cancelled {
+		level = "ERROR"
+	}
+	server.Logger.Printf("%s %s:runner:실행 status=%s reason=%s mode=%s files=%d tests=%d results=%d exit_code=%d duration=%.3fs output_bytes_truncated=%t detail=%q",
+		level, requestID, statusWord, result.Reason, parsed.Mode, len(parsed.Files), len(parsed.Tests), len(result.Tests),
+		result.ExitCode, result.Duration.Seconds(), result.OutputTruncated, result.Detail)
+	if result.Cancelled {
+		return // 받을 쪽이 없다
+	}
+	httpStatus := http.StatusOK
+	if result.Status == verdict.StatusRunnerError {
+		httpStatus = http.StatusServiceUnavailable
+	}
+	respond(httpStatus, result)
+}
+
+func (server *Server) handleHealth(writer http.ResponseWriter, request *http.Request) {
+	ctx, cancel := context.WithTimeout(request.Context(), 5*time.Second)
+	defer cancel()
+	present, err := server.Executor.ImagePresent(ctx)
+	if err != nil {
+		server.Logger.Printf("WARN %s:runner:헬스: 이미지 조회 실패: %v", requestIDOf(request), err)
+	}
+	writeJSON(writer, http.StatusOK, map[string]any{
+		"status":            "ok",
+		"running":           server.running.Load(),
+		"runtime":           server.Runtime(ctx),
+		"image_present":     present,
+		"leaked_containers": server.Cleaner.LeakedContainers(),
+	})
+}
+
+func (server *Server) handleUsage(writer http.ResponseWriter, request *http.Request) {
+	if !secretMatches(request.Header.Get("X-Runner-Settings-Secret"), server.SettingsSecret) {
+		writeJSON(writer, http.StatusUnauthorized, map[string]string{"status": "unauthorized"})
+		return
+	}
+	snapshot, err := server.Usage.Snapshot()
+	if err != nil {
+		server.Logger.Printf("ERROR %s:runner:사용량을 읽지 못했다: %v", requestIDOf(request), err)
+		writeJSON(writer, http.StatusServiceUnavailable, map[string]string{"status": "runner_error"})
+		return
+	}
+	writeJSON(writer, http.StatusOK, snapshot)
+}

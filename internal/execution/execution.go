@@ -1,0 +1,296 @@
+// Package execution 은 검사를 통과한 제출을 새 컨테이너에서 돌리고 판정한다(명세 §14 "실행" · "끝내기" · §15).
+//
+// 차례: 볼륨(tmpfs) 만들기 → 컨테이너를 대기 상태로 띄움 → 엔진의 archive API 로 /work 에 파일을 넣음 →
+// exec 로 고정 명령(pytest) → 결과 파일을 archive API 로 꺼냄 → 판정 → 컨테이너와 볼륨을 지움(어떤 끝에서도).
+// tmpfs 마운트(--tmpfs)에는 archive API 로 넣을 수 없어서(실측 — TESTING.md) tmpfs 를 쓰는 볼륨을 쓴다.
+// 컨테이너의 설정은 모두 이 파일의 상수에서 온다 — 요청의 글이 이미지 · 명령 · 마운트 · 런타임 · 상한을 고르지 못한다.
+package execution
+
+import (
+	"archive/tar"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"strconv"
+	"time"
+
+	"runner/internal/engine"
+	"runner/internal/submission"
+	"runner/internal/verdict"
+)
+
+// 러너의 표지(명세 §14 · TESTING.md "컨테이너의 표지 · 이름"). 지우는 것은 이 표지가 붙고 이름이 namePrefix 로 시작하는 것뿐.
+const (
+	LabelOwner   = "runner.owner"
+	OwnerValue   = "study-note-runner"
+	LabelCreated = "runner.created"
+	namePrefix   = "runner-"
+)
+
+// 실행의 상한(명세 §14 "실행" · §15).
+const (
+	preparationAllowance = 10 * time.Second // 벽시계 상한 = time_limit_seconds + 준비 여유
+	memoryLimitBytes     = 512 << 20        // swap 을 같게 둬 swap 0
+	processLimit         = 128
+	cpuNanoUnits         = 1_000_000_000 // CPU 1.0
+	workVolumeOptions    = "size=64m,mode=0755,uid=0,gid=0,nosuid,nodev,noexec"
+	containerLogMaxSize  = "256k"
+	MaxResultFileBytes   = 1 << 20
+)
+
+// pytestCommand 는 고정 명령(명세 §14). 실행 폴더를 모듈 경로 앞에 두지 않고(-P) 러너의 고정 설정(-c)으로 돈다.
+// --rootdir 를 실행 폴더로 고정해 테스트 이름이 실행 폴더 기준(`test_one::test_ok`)이 되게 한다.
+var pytestCommand = []string{
+	"python", "-P", "-m", "pytest",
+	"-c", "/etc/runner/pytest.ini", "--rootdir=" + sourceDirectory,
+	"-p", "no:cacheprovider",
+	"--junitxml=" + resultFilePath,
+	"-q",
+}
+
+// containerEnvironment 는 컨테이너에 넘기는 환경 변수의 전부(호스트의 것을 넘기지 않는다).
+var containerEnvironment = []string{
+	"PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin",
+	"LANG=C.UTF-8",
+	"PYTHONDONTWRITEBYTECODE=1",
+	"PYTHONUNBUFFERED=1",
+	"HOME=" + scratchDirectory,
+	"TMPDIR=" + scratchDirectory,
+}
+
+// Notice 는 응답의 설명 — "통과"가 보장하는 범위(명세 §15).
+const Notice = "통과는 결과 파일(JUnit XML)의 테스트 이름이 기대 목록과 정확히 같고 전부 통과일 때만이다. " +
+	"러너는 정직한 풀이와 실수를 가르고, 파일로 테스트 도구를 가리는 길과 실행 중에 테스트 파일을 고치는 길을 막는다. " +
+	"테스트와 풀이가 한 프로세스에서 도는 한, 같은 프로세스 안에서 일부러 결과를 지어내는 코드(pytest 내부 바꾸기 · 결과 파일을 직접 쓰기 · sys.modules 바꾸기)는 막지 못한다."
+
+// Result 는 한 실행의 끝.
+type Result struct {
+	Status          string
+	Reason          string
+	Detail          string // runner_error 의 까닭(엔진의 글 — 제출의 내용은 없다)
+	Tests           []verdict.TestResult
+	Output          string
+	OutputTruncated bool
+	Duration        time.Duration
+	ExitCode        int  // pytest 의 종료 코드(판정에 쓰지 않는다 — 로그에만). 모르면 -1
+	Cancelled       bool // 요청이 끊겨 멈췄다(응답을 받을 쪽이 없다)
+}
+
+// Executor 는 컨테이너 하나로 제출 하나를 돌린다.
+type Executor struct {
+	Engine  *engine.Client
+	Image   string
+	Runtime string // 비면 엔진의 기본
+	Cleaner *Cleaner
+	Now     func() time.Time
+}
+
+// ImagePresent 는 실행할 이미지가 엔진에 있는가.
+func (executor *Executor) ImagePresent(ctx context.Context) (bool, error) {
+	return executor.Engine.ImagePresent(ctx, executor.Image)
+}
+
+func randomSuffix() string {
+	bytes := make([]byte, 8)
+	_, _ = rand.Read(bytes)
+	return hex.EncodeToString(bytes)
+}
+
+// Run 은 parsed 를 돌려 판정한다. 컨테이너와 볼륨은 돌려주기 전에 지운다(요청의 취소와 무관한 맥락에서).
+func (executor *Executor) Run(requestContext context.Context, parsed *submission.Submission) (result Result) {
+	startedAt := executor.Now()
+	defer func() { result.Duration = executor.Now().Sub(startedAt) }()
+	result.ExitCode = -1
+
+	suffix := randomSuffix()
+	containerName := namePrefix + "run-" + suffix
+	volumeName := namePrefix + "work-" + suffix
+	labels := map[string]string{LabelOwner: OwnerValue, LabelCreated: strconv.FormatInt(startedAt.Unix(), 10)}
+
+	deadline := startedAt.Add(time.Duration(parsed.TimeLimitSeconds)*time.Second + preparationAllowance)
+	runContext, cancelRun := context.WithDeadline(requestContext, deadline)
+	defer cancelRun()
+
+	volumeCreated, containerID := false, ""
+	defer func() {
+		executor.Cleaner.RemoveRun(containerID, containerName, volumeName, volumeCreated)
+	}()
+
+	if err := executor.Engine.CreateVolume(runContext, volumeName, map[string]string{"type": "tmpfs", "device": "tmpfs", "o": workVolumeOptions}, labels); err != nil {
+		return stopped(runContext, requestContext, "볼륨 만들기", err)
+	}
+	volumeCreated = true
+
+	id, err := executor.Engine.CreateContainer(runContext, containerName, executor.containerConfiguration(volumeName, labels))
+	if err != nil {
+		return stopped(runContext, requestContext, "컨테이너 만들기", err)
+	}
+	containerID = id
+	if err := executor.Engine.StartContainer(runContext, containerID); err != nil {
+		return stopped(runContext, requestContext, "컨테이너 시작", err)
+	}
+	archive, err := buildWorkspaceArchive(parsed, startedAt)
+	if err != nil {
+		return runnerError("작업 폴더의 tar 만들기", err)
+	}
+	if err := executor.Engine.PutArchive(runContext, containerID, workDirectory, archive); err != nil {
+		return stopped(runContext, requestContext, "파일 넣기", err)
+	}
+	execID, err := executor.Engine.CreateExec(runContext, containerID, engine.ExecOptions{
+		Command: pytestCommand, User: fmt.Sprintf("%d:%d", submissionUserID, submissionGroupID),
+		WorkingDir: sourceDirectory, Environment: containerEnvironment,
+	})
+	if err != nil {
+		return stopped(runContext, requestContext, "명령 만들기", err)
+	}
+
+	tail := &outputTail{}
+	streamErr := executor.stream(runContext, execID, tail)
+	result.Output, result.OutputTruncated = tail.result()
+
+	// 끝의 우선순위(명세 §15): 러너의 오류 → 시간 초과 → OOMKilled → 결과 파일.
+	if requestContext.Err() != nil {
+		result.Status, result.Cancelled = verdict.StatusRunnerError, true
+		result.Detail = "요청이 끊겼다"
+		return result
+	}
+	if errors.Is(runContext.Err(), context.DeadlineExceeded) {
+		result.Status = verdict.StatusTimeout
+		return result
+	}
+	if streamErr != nil {
+		failed := runnerError("명령의 출력 읽기", streamErr)
+		failed.Output, failed.OutputTruncated = result.Output, result.OutputTruncated
+		return failed
+	}
+	if exitCode, running, err := executor.Engine.ExecExitCode(runContext, execID); err == nil && !running {
+		result.ExitCode = exitCode
+	}
+	state, err := executor.Engine.InspectContainer(runContext, containerID)
+	if err != nil {
+		failed := runnerError("컨테이너 조회", err)
+		failed.Output, failed.OutputTruncated = result.Output, result.OutputTruncated
+		return failed
+	}
+	if state.OOMKilled {
+		result.Status = verdict.StatusMemoryExceeded
+		return result
+	}
+
+	document, readable, err := executor.readResultFile(runContext, containerID)
+	if err != nil {
+		failed := runnerError("결과 파일 꺼내기", err)
+		failed.Output, failed.OutputTruncated = result.Output, result.OutputTruncated
+		return failed
+	}
+	if !readable {
+		result.Status, result.Reason = verdict.StatusIncomplete, verdict.ReasonNoResult
+		return result
+	}
+	tests, err := verdict.ParseJUnit(document)
+	if err != nil {
+		result.Status, result.Reason = verdict.StatusIncomplete, verdict.ReasonNoResult
+		return result
+	}
+	result.Tests = tests
+	var expected []string
+	if parsed.Mode == submission.ModeJudge {
+		expected = parsed.ExpectedTests
+	}
+	result.Status, result.Reason = verdict.Judge(tests, expected)
+	return result
+}
+
+// containerConfiguration 은 컨테이너의 설정 — 모두 상수와 러너의 설정에서 온다.
+// 주 프로세스는 기다리기만 한다(sleep). pytest 는 파일을 넣은 뒤 exec 로 돈다.
+func (executor *Executor) containerConfiguration(volumeName string, labels map[string]string) map[string]any {
+	hostConfiguration := map[string]any{
+		"NetworkMode":    "none",
+		"ReadonlyRootfs": true,
+		"CapDrop":        []string{"ALL"},
+		"SecurityOpt":    []string{"no-new-privileges"},
+		"PidsLimit":      processLimit,
+		"Memory":         memoryLimitBytes,
+		"MemorySwap":     memoryLimitBytes,
+		"NanoCpus":       cpuNanoUnits,
+		"IpcMode":        "none", // /dev/shm 을 두지 않는다
+		"Privileged":     false,
+		"LogConfig":      map[string]any{"Type": "json-file", "Config": map[string]string{"max-size": containerLogMaxSize, "max-file": "1"}},
+		"Mounts": []map[string]any{{
+			"Type": "volume", "Source": volumeName, "Target": workDirectory,
+			"VolumeOptions": map[string]any{"NoCopy": true},
+		}},
+	}
+	if executor.Runtime != "" {
+		hostConfiguration["Runtime"] = executor.Runtime
+	}
+	return map[string]any{
+		"Image":           executor.Image,
+		"Entrypoint":      []string{"sleep"},
+		"Cmd":             []string{"infinity"},
+		"User":            fmt.Sprintf("%d:%d", submissionUserID, submissionGroupID),
+		"Env":             containerEnvironment,
+		"Labels":          labels,
+		"NetworkDisabled": true,
+		"AttachStdin":     false,
+		"AttachStdout":    false,
+		"AttachStderr":    false,
+		"Tty":             false,
+		"HostConfig":      hostConfiguration,
+	}
+}
+
+// stream 은 명령을 시작하고 출력이 끝날 때까지 읽는다. 기한이 지나거나 요청이 끊기면 읽기를 멈춘다 —
+// 컨테이너는 Run 의 뒷정리가 강제로 지우며 죽인다(그 안의 프로세스가 모두 끝난다).
+func (executor *Executor) stream(runContext context.Context, execID string, tail *outputTail) error {
+	output, err := executor.Engine.StartExec(runContext, execID)
+	if err != nil {
+		return err
+	}
+	defer output.Close()
+	return copyMultiplexed(tail, output)
+}
+
+// readResultFile 은 결과 파일 하나를 꺼낸다. 없음 · 일반 파일이 아님 · 1MB 초과는 readable=false(오류가 아니다).
+// 엔진이 404 가 아닌 오류로 답하면 err.
+func (executor *Executor) readResultFile(runContext context.Context, containerID string) (document []byte, readable bool, err error) {
+	archive, err := executor.Engine.GetArchive(runContext, containerID, resultFilePath)
+	if errors.Is(err, engine.ErrNotFound) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	defer archive.Close()
+	reader := tar.NewReader(archive)
+	header, err := reader.Next()
+	if err != nil {
+		return nil, false, nil // 빈 tar · 깨진 tar
+	}
+	if header.Typeflag != tar.TypeReg || header.Size > MaxResultFileBytes {
+		return nil, false, nil
+	}
+	document, err = io.ReadAll(io.LimitReader(reader, MaxResultFileBytes+1))
+	if err != nil || int64(len(document)) != header.Size {
+		return nil, false, nil
+	}
+	return document, true, nil
+}
+
+func runnerError(step string, err error) Result {
+	return Result{Status: verdict.StatusRunnerError, Reason: "engine_error", Detail: step + ": " + err.Error(), ExitCode: -1}
+}
+
+// stopped 는 준비 단계의 오류를 끝으로 바꾼다 — 기한이 지나 멈췄으면 timeout, 요청이 끊겼으면 Cancelled.
+func stopped(runContext, requestContext context.Context, step string, err error) Result {
+	if requestContext.Err() != nil {
+		return Result{Status: verdict.StatusRunnerError, Cancelled: true, Detail: "요청이 끊겼다", ExitCode: -1}
+	}
+	if errors.Is(runContext.Err(), context.DeadlineExceeded) {
+		return Result{Status: verdict.StatusTimeout, ExitCode: -1}
+	}
+	return runnerError(step, err)
+}
