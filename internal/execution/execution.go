@@ -39,6 +39,7 @@ const (
 	workVolumeOptions    = "size=64m,mode=0755,uid=0,gid=0,nosuid,nodev,noexec"
 	containerLogMaxSize  = "256k"
 	MaxResultFileBytes   = 1 << 20
+	engineChangeTimeout  = 15 * time.Second // 엔진의 상태를 바꾸는 호출 하나의 기한(요청의 취소와 무관 — 명세 §17)
 )
 
 // pytestCommand 는 고정 명령(명세 §14). 실행 폴더를 모듈 경로 앞에 두지 않고(-P) 러너의 고정 설정(-c)으로 돈다.
@@ -121,7 +122,12 @@ func (executor *Executor) Run(requestContext context.Context, parsed *submission
 	runContext, cancelRun := context.WithDeadline(requestContext, deadline)
 	defer cancelRun()
 
-	// 지울 이름은 만들기를 부르기 전에 정한다 — 엔진이 만들고 응답만 잃어도(명세 §16) 정해 둔 이름으로 지운다.
+	// 준비 단계의 뒷정리(명세 §17 — 구조로):
+	// ① 엔진의 상태를 바꾸는 호출(볼륨 만들기 · 컨테이너 만들기 · 시작 · 파일 넣기)은 changeEngine(요청의 취소와 무관한 자체 기한)으로
+	//    엔진의 답을 끝까지 받는다 — 끊김이 호출을 도중에 끊어 "엔진이 만들었는지 모르는 것"이 생기지 않는다.
+	// ② 지울 이름은 만들기를 부르기 전에 쥔다 — 엔진이 만들고 응답만 잃어도(명세 §16) 정해 둔 이름으로 지운다.
+	// ③ 끊김(클라이언트 · 내려가는 중 · 기한)은 단계와 단계 사이(stoppedBetween)에서만 보고, 본 뒤에는 돌아가 쥔 것을 전부 지운다.
+	// ④ 지우기(아래 defer)는 Run 이 돌아갈 때만 돈다 — 만들기 호출은 이미 돌아와 있다(지우기가 만들기를 앞지르지 않는다).
 	requestedContainerName, requestedVolumeName, containerID := "", "", ""
 	defer func() {
 		executor.Cleaner.RemoveRun(containerID, requestedContainerName, requestedVolumeName)
@@ -132,27 +138,58 @@ func (executor *Executor) Run(requestContext context.Context, parsed *submission
 		failed.Output, failed.OutputTruncated = result.Output, result.OutputTruncated
 		return failed
 	}
+	// stoppedBetween 은 다음 단계(step)로 가기 전에 끊겼는가를 본다.
+	stoppedBetween := func(step string) (Result, bool) {
+		if runContext.Err() == nil {
+			return Result{}, false
+		}
+		return fail(step, runContext.Err()), true
+	}
 
+	if stoppedResult, stop := stoppedBetween("볼륨 만들기"); stop {
+		return stoppedResult
+	}
 	requestedVolumeName = volumeName
-	if err := executor.Engine.CreateVolume(runContext, volumeName, map[string]string{"type": "tmpfs", "device": "tmpfs", "o": workVolumeOptions}, labels); err != nil {
+	if err := changeEngine(func(ctx context.Context) error {
+		return executor.Engine.CreateVolume(ctx, volumeName, map[string]string{"type": "tmpfs", "device": "tmpfs", "o": workVolumeOptions}, labels)
+	}); err != nil {
 		return fail("볼륨 만들기", err)
 	}
 
+	if stoppedResult, stop := stoppedBetween("컨테이너 만들기"); stop {
+		return stoppedResult
+	}
 	requestedContainerName = containerName
-	id, err := executor.Engine.CreateContainer(runContext, containerName, executor.containerConfiguration(volumeName, labels))
-	if err != nil {
+	if err := changeEngine(func(ctx context.Context) (err error) {
+		containerID, err = executor.Engine.CreateContainer(ctx, containerName, executor.containerConfiguration(volumeName, labels))
+		return err
+	}); err != nil {
 		return fail("컨테이너 만들기", err)
 	}
-	containerID = id
-	if err := executor.Engine.StartContainer(runContext, containerID); err != nil {
+
+	if stoppedResult, stop := stoppedBetween("컨테이너 시작"); stop {
+		return stoppedResult
+	}
+	if err := changeEngine(func(ctx context.Context) error { return executor.Engine.StartContainer(ctx, containerID) }); err != nil {
 		return fail("컨테이너 시작", err)
 	}
+
 	archive, err := buildWorkspaceArchive(parsed, startedAt)
 	if err != nil {
 		return runnerError("작업 폴더의 tar 만들기", err)
 	}
-	if err := executor.Engine.PutArchive(runContext, containerID, workDirectory, archive); err != nil {
+	if stoppedResult, stop := stoppedBetween("파일 넣기"); stop {
+		return stoppedResult
+	}
+	if err := changeEngine(func(ctx context.Context) error {
+		return executor.Engine.PutArchive(ctx, containerID, workDirectory, archive)
+	}); err != nil {
 		return fail("파일 넣기", err)
+	}
+
+	// 여기부터는 엔진에 새로 만드는 것이 없다(exec 는 컨테이너와 함께 사라진다) — 끊김이 호출을 곧바로 끊어도 된다.
+	if stoppedResult, stop := stoppedBetween("명령 만들기"); stop {
+		return stoppedResult
 	}
 	execID, err := executor.Engine.CreateExec(runContext, containerID, engine.ExecOptions{
 		Command: pytestCommand, User: fmt.Sprintf("%d:%d", submissionUserID, submissionGroupID),
@@ -284,14 +321,23 @@ func (executor *Executor) readResultFile(runContext context.Context, containerID
 	return document, true, nil
 }
 
+// changeEngine 은 엔진의 상태를 바꾸는 호출 하나를 요청의 취소와 무관한 맥락(자체 기한 engineChangeTimeout)에서 끝까지 부른다(명세 §17).
+// 단순화: 엔진이 engineChangeTimeout 안에 답하지 않으면 그 호출은 끊긴다 — 그 뒤에 엔진이 만든 컨테이너는 표지로 1분마다의 정리가,
+// 볼륨은 이름 · 표지로 그 정리가 지운다(7분 뒤). 엔진이 15초 넘게 붙잡히는 일이 잦아지면 기한을 다시 본다.
+func changeEngine(call func(ctx context.Context) error) error {
+	ctx, cancel := context.WithTimeout(context.Background(), engineChangeTimeout)
+	defer cancel()
+	return call(ctx)
+}
+
 func runnerError(step string, err error) Result {
 	return Result{Status: verdict.StatusRunnerError, Reason: "engine_error", Detail: step + ": " + err.Error(), ExitCode: -1}
 }
 
-// stopped 는 단계의 오류를 끝으로 바꾼다 — 요청이 끊겼으면 interrupted, 기한이 지나 멈췄으면 timeout, 그 밖은 runner_error.
+// stopped 는 단계의 오류를 끝으로 바꾼다 — 요청이 끊겼으면 Interrupted, 기한이 지나 멈췄으면 timeout, 그 밖은 runner_error.
 func stopped(runContext, requestContext context.Context, step string, err error) Result {
-	if requestContext.Err() != nil {
-		return interrupted(requestContext)
+	if interruptedResult, isInterrupted := Interrupted(requestContext); isInterrupted {
+		return interruptedResult
 	}
 	if errors.Is(runContext.Err(), context.DeadlineExceeded) {
 		return Result{Status: verdict.StatusTimeout, ExitCode: -1}
@@ -299,11 +345,14 @@ func stopped(runContext, requestContext context.Context, step string, err error)
 	return runnerError(step, err)
 }
 
-// interrupted 는 끊긴 요청의 끝 — 끊긴 까닭을 가르는 한 곳(명세 §16).
+// Interrupted 는 요청이 끊겼는가와 그 끝 — 끊긴 까닭을 가르는 한 곳(명세 §16 · §17: 실행 앞 단계의 httpapi 도 이것을 쓴다).
 // 러너가 내려가는 중이면 503 으로 답할 runner_error(shutting_down), 클라이언트가 끊었으면 Cancelled(답하지 않는다).
-func interrupted(requestContext context.Context) Result {
-	if errors.Is(context.Cause(requestContext), ErrShuttingDown) {
-		return Result{Status: verdict.StatusRunnerError, Reason: ReasonShuttingDown, Detail: "러너가 내려가는 중이라 실행을 멈췄다", ExitCode: -1}
+func Interrupted(requestContext context.Context) (Result, bool) {
+	if requestContext.Err() == nil {
+		return Result{}, false
 	}
-	return Result{Status: verdict.StatusRunnerError, Cancelled: true, Detail: "요청이 끊겼다", ExitCode: -1}
+	if errors.Is(context.Cause(requestContext), ErrShuttingDown) {
+		return Result{Status: verdict.StatusRunnerError, Reason: ReasonShuttingDown, Detail: "러너가 내려가는 중이라 실행을 멈췄다", ExitCode: -1}, true
+	}
+	return Result{Status: verdict.StatusRunnerError, Cancelled: true, Detail: "요청이 끊겼다", ExitCode: -1}, true
 }

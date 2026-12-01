@@ -14,13 +14,19 @@ import (
 // 뒷정리(명세 §14 "끝내기" · §15 "뒷정리").
 const (
 	removeAttempts     = 3
-	removeTimeout      = 20 * time.Second // 지우기 한 번의 기한(요청의 취소와 무관)
+	removeTimeout      = 10 * time.Second // 지우기 한 번의 기한(요청의 취소와 무관)
 	removeRetryPause   = time.Second
 	staleAfter         = 7 * time.Minute // 가장 긴 실행 300초 + 여유 — 이보다 오래된 자기 것만 지운다
 	SweepInterval      = time.Minute
 	sweepListTimeout   = 30 * time.Second
 	ownerLabelSelector = LabelOwner + "=" + OwnerValue
 )
+
+// LongestWindDown 은 끊긴 실행 하나가 뒷정리를 마치기까지의 가장 긴 시간(명세 §17 "내려갈 때의 뒷정리"):
+// 끊길 때 돌던 엔진의 상태를 바꾸는 호출 하나(engineChangeTimeout) + 컨테이너 · 볼륨 지우기 각각 removeAttempts 번
+// (한 번의 기한 removeTimeout + 사이의 쉼). 지금 값으로 15 + 2×(3×10 + 2×1) = 79초.
+// 러너가 내려가는 기한(cmd/runner)은 이보다 길고, compose 의 stop_grace_period 는 그보다 길다(README "띄우기").
+const LongestWindDown = engineChangeTimeout + 2*(removeAttempts*removeTimeout+(removeAttempts-1)*removeRetryPause)
 
 // Cleaner 는 실행의 컨테이너 · 볼륨을 지우고, 남은 자기 것을 1분마다 지운다.
 // 지우지 못한 컨테이너는 leaked 에 남아 /health 의 leaked_containers 로 보인다(다음 정리가 지우면 빠진다).

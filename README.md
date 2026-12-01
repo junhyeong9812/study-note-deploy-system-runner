@@ -55,9 +55,11 @@ Go 표준 라이브러리만 쓴다(외부 모듈 0). Docker 엔진은 유닉스
    - `--tmpfs` 마운트에는 archive API 로 넣을 수 없다(숨겨지거나 "읽기 전용 루트"로 거절 — 실측). tmpfs 볼륨은 도는 컨테이너에서만 보이므로 이 차례로 한다.
 4. exec 로 고정 명령: `python -P -m pytest -c /etc/runner/pytest.ini --rootdir=/work/src -p no:cacheprovider --junitxml=/work/tmp/result.xml -q`(실행 폴더 `/work/src` · uid 10001). 출력은 끝 64KiB 만 메모리에 둔다.
 5. 결과 파일 하나를 archive API 로 꺼낸다(링크를 따라가지 않는다 · 일반 파일이고 1MiB 이하일 때만 읽는다).
-6. 판정한 뒤 컨테이너(강제 · 익명 볼륨과 함께)와 볼륨을 지우고 답한다. 만들기를 부른 것은 응답을 잃었어도 정해 둔 이름으로 지운다. 지우기는 요청의 취소와 무관한 맥락에서 3번까지 하고, 그래도 안 되면 ERROR 줄과 `/health` 의 `leaked_containers`.
+6. 판정한 뒤 컨테이너(강제 · 익명 볼륨과 함께)와 볼륨을 지우고 답한다. 만들기를 부른 것은 응답을 잃었어도 정해 둔 이름으로 지운다. 지우기는 요청의 취소와 무관한 맥락에서 3번까지(한 번의 기한 10초 · 사이 1초) 하고, 그래도 안 되면 ERROR 줄과 `/health` 의 `leaked_containers`.
 
-끊긴 실행: 클라이언트가 끊으면 지우고 답하지 않는다(`/usage` 의 `cancelled`). 러너가 SIGTERM 으로 내려가면 도는 실행을 멈추고 지운 뒤 503 `runner_error`(`reason: shutting_down`)로 답하고 끝난다.
+**준비 단계의 끊김**(1~3): 엔진의 상태를 바꾸는 호출(볼륨 만들기 · 컨테이너 만들기 · 시작 · 파일 넣기)은 요청의 취소와 무관한 자체 기한(15초)에서 엔진의 답을 끝까지 받는다 — 끊김이 호출을 도중에 끊어 "엔진이 만들었는지 모르는 것"을 남기지 않는다. 끊김(클라이언트 · 내려가는 중 · 시간 초과)은 단계와 단계 사이에서만 보고, 본 뒤에는 그때까지 만든 것(이름 · ID)을 전부 지운다. 지우기는 늘 만들기의 답을 받은 뒤에 돈다.
+
+끊긴 실행: 클라이언트가 끊으면 지우고 답하지 않는다(`/usage` 의 `cancelled` — 실행 전에 이미지 · 런타임을 묻는 사이에 끊겨도 같다. 그때는 `total` 에 들지 않고 결과별 수에만 든다). 러너가 SIGTERM 으로 내려가면 도는 실행을 멈추고 지운 뒤 503 `runner_error`(`reason: shutting_down`)로 답하고 끝난다 — 실행 전(이미지 · 런타임을 묻는 사이)이어도 `shutting_down` 이다. 러너는 그 지우기가 끝나기를 **84초까지** 기다린다(끊길 때 돌던 엔진 호출 15초 + 컨테이너 · 볼륨 지우기 각각 3번 × 10초 + 쉼 = 79초 + 응답을 쓰는 여유) — compose 의 `stop_grace_period` 는 이보다 긴 90초다(아래 "띄우기").
 
 뜰 때와 1분마다, 표지가 `runner.owner=study-note-runner` 이고 이름이 `runner-` 로 시작하며 `runner.created` 가 7분 넘게 지난 컨테이너 · 볼륨만 지운다(다른 인스턴스가 지금 돌리는 것 · 표지가 없거나 다른 것은 건드리지 않는다 · `prune` 없음).
 
@@ -89,10 +91,10 @@ Go 표준 라이브러리만 쓴다(외부 모듈 0). Docker 엔진은 유닉스
 | `RUNNER_SECRET` | (필수) | `POST /runs` 의 비밀값. 없으면 뜨지 않는다 |
 | `RUNNER_SETTINGS_SECRET` | 빔 | `GET /usage` 의 비밀값(비면 늘 401) |
 | `RUNNER_DOCKER_SOCKET` | `/var/run/docker.sock` | 엔진의 소켓 |
-| `RUNNER_CONTAINER_RUNTIME` | 빔(엔진의 기본) | 컨테이너 런타임(gVisor 를 깔면 `runsc`). 엔진이 모르면 `runner_error` |
+| `RUNNER_CONTAINER_RUNTIME` | 빔(엔진의 기본) | 컨테이너 런타임(gVisor 를 깔면 `runsc`). 엔진이 모르면 `runner_error`. 비면 응답 · 헬스의 `runtime` 은 엔진의 `/info` 에 묻는다(한 번에 2초까지 — 못 읽으면 빈 이름이고 다음에 다시 묻는다. `/info` 가 붙잡혀도 `/health` 는 5초 안에 답한다) |
 | `RUNNER_IMAGE_PYTHON` | `runner-python:1` | 제출 코드를 돌리는 이미지(`images/python`). 받아 오지 않는다 |
 | `RUNNER_DAILY_LIMIT` | `500` | 하루 실행 수의 상한(`0` 은 끔). 세는 것은 컨테이너까지 간 요청 |
-| `RUNNER_STATE_DIR` | `/var/lib/study-note-runner` | 하루 수의 기록(`usage-YYYY-MM-DD.log` — `start <초>` · `end <초> <status>` 줄)과 잠금 파일 `runner.lock`. 다시 떠도 이어진다 |
+| `RUNNER_STATE_DIR` | `/var/lib/study-note-runner` | 하루 수의 기록(`usage-YYYY-MM-DD.log` — `start <초>` · `end <초> <status>` 줄)과 잠금 파일 `runner.lock`. 다시 떠도 이어진다. 4KiB 넘는 줄 · 꼴이 틀린 줄은 파일마다 `WARN` 한 줄을 남기고 건너뛰며(그만큼 덜 센다), 어제 파일(최근 한 시간에만 쓴다)을 읽지 못하면 `WARN` 뒤 건너뛴다. 오늘 파일을 읽지 못하면 뜨지 않는다 |
 
 러너는 호스트의 환경 변수를 컨테이너에 넘기지 않는다.
 
@@ -109,6 +111,7 @@ docker compose up -d --build
 
 - **상태 폴더(`./data`)를 먼저 만들고 소유를 맞춘다**: 컨테이너의 `/var/lib/study-note-runner` 에 묶이는 `./data` 를 러너의 uid `10100` 소유로 둔다. 없으면 Docker 가 root 소유로 만들어 러너가 쓰지 못하고, 러너는 뜨지 않는다(`restart: unless-stopped` 로 되풀이해 죽는다 — `docker compose logs runner` 에 `RUNNER_STATE_DIR=…` 의 까닭 줄). 맨 실행 파일로 띄울 때도 같다 — 러너를 돌리는 사용자가 쓸 수 있는 폴더를 `RUNNER_STATE_DIR` 로 준다.
 - compose 의 `healthcheck`(busybox `wget -q`)는 `/health` 가 503(`degraded`)이면 실패로 끝나므로(실측: 503 → 종료 1 · 200 → 0) 컨테이너가 `unhealthy` 가 된다 — 엔진에 닿지 못하거나 이미지가 없는 러너를 정상으로 보이지 않는다. `unhealthy` 는 다시 띄우지 않는다(알리기만 한다).
+- compose 의 **`stop_grace_period: 90s`**: `docker compose stop`/`down` 은 SIGTERM 뒤 이 시간이 지나면 SIGKILL 한다. 러너는 SIGTERM 을 받으면 도는 실행의 컨테이너 · 볼륨 지우기를 84초까지 기다리므로(위 "한 실행의 차례"), 그보다 짧게 두면 지우기 도중에 죽어 컨테이너 · 볼륨이 남는다(다음에 뜬 러너의 정리가 7분 뒤 지운다). 지우기의 기한 · 횟수를 바꾸면 이 값도 함께 본다 — `go test ./cmd/...` 가 둘의 크기를 견준다. 도는 실행이 없으면 곧바로 내려간다.
 
 - 러너의 이미지(`Dockerfile`)는 비root(uid 10100)로 돈다. Docker 소켓은 보통 `root:docker` 0660 이므로, 소켓의 그룹 ID(`stat -c %g /var/run/docker.sock`)를 `.env` 의 `DOCKER_SOCKET_GID` 에 적어 compose 의 `group_add` 로 받는다. 그 그룹은 소켓을 쓰는 권한 = 호스트의 root 와 같다(아래 "받아들인 위험").
 - 러너의 컨테이너는 읽기 전용 루트 · `cap_drop: ALL` · `no-new-privileges` 이고, 쓰는 곳은 `./data`(하루 수)뿐이다.
@@ -116,7 +119,7 @@ docker compose up -d --build
 ## 테스트
 
 ```sh
-go vet ./... && go test ./internal/... -count=1     # 단위(Docker 없이 — 판정의 표 · 경로 · 거절 · 출력의 끝 · tar · 자정을 넘는 last_hour · 상태 폴더의 잠금)
+go vet ./... && go test ./internal/... ./cmd/... -count=1     # 단위(Docker 없이 — 판정의 표 · 경로 · 거절 · 출력의 끝 · tar · 자정을 넘는 last_hour · 상태 폴더의 잠금 · 하루 파일의 깨진 줄 · 내려가는 기한과 stop_grace_period)
 go test ./blackbox/... -count=1                     # 블랙박스(실제 Docker — 약 4분). 목록과 계약은 TESTING.md
 ```
 
@@ -136,3 +139,4 @@ go test ./blackbox/... -count=1                     # 블랙박스(실제 Docker
 ## 일부러 단순하게 둔 곳
 
 - 하루 수는 실행을 시작할 때 센다(`start` 줄). 러너가 실행 중에 죽으면 그 실행의 `end` 줄이 없다(결과별 수의 합이 `total` 보다 작다).
+- 엔진의 상태를 바꾸는 호출의 자체 기한은 15초다. 엔진이 그보다 오래 붙잡으면 러너는 그 호출을 끊는다 — 그 뒤에 엔진이 만든 컨테이너 · 볼륨은 표지(`runner.owner`)와 이름(`runner-`)으로 1분마다의 정리가 7분 뒤 지운다.

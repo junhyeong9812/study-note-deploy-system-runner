@@ -151,6 +151,11 @@ func (server *Server) execute(writer http.ResponseWriter, request *http.Request,
 		return
 	}
 	present, err := server.Executor.ImagePresent(request.Context())
+	// 이미지 · 런타임을 묻는 사이에 끊겼으면 엔진의 오류가 아니라 끊긴 까닭으로 끝낸다(명세 §17 — 가르는 곳은 execution.Interrupted 하나).
+	if interruptedResult, isInterrupted := execution.Interrupted(request.Context()); isInterrupted {
+		server.finish(requestID, parsed, interruptedResult, respond)
+		return
+	}
 	if err != nil || !present {
 		detail := "이미지 " + server.Executor.Image + " 가 엔진에 없다(받아 오지 않는다)"
 		reason := "image_missing"
@@ -171,7 +176,12 @@ func (server *Server) execute(writer http.ResponseWriter, request *http.Request,
 		return
 	}
 
-	result := server.Executor.Run(request.Context(), parsed)
+	server.finish(requestID, parsed, server.Executor.Run(request.Context(), parsed), respond)
+}
+
+// finish 는 실행의 끝을 결과별 수에 세고(끊긴 것은 cancelled) 실행 줄을 남긴 뒤 답한다 — 클라이언트가 끊었으면 답하지 않는다.
+// 실행 앞 단계에서 끊긴 것도 이 길로 끝낸다(하루 수의 start 는 세지 않았다 — 결과별 수에만 든다).
+func (server *Server) finish(requestID string, parsed *submission.Submission, result execution.Result, respond func(int, execution.Result)) {
 	statusWord := result.Status
 	if result.Cancelled {
 		statusWord = "cancelled"

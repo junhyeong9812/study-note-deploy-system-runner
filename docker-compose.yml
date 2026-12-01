@@ -33,4 +33,4 @@ services:
       timeout: 5s
       retries: 3
     restart: unless-stopped
-    stop_grace_period: 30s                          # 도는 실행의 컨테이너를 지우고 내린다
+    stop_grace_period: 90s                          # 도는 실행의 컨테이너 · 볼륨을 지우고 내린다 — 러너가 기다리는 기한(84초)보다 길게(README "띄우기")

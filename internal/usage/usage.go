@@ -6,6 +6,8 @@ package usage
 import (
 	"bufio"
 	"fmt"
+	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -26,7 +28,8 @@ type Counter struct {
 	directory  string
 	dailyLimit int // 0 은 끔
 	now        func() time.Time
-	lockFile   *os.File // 상태 폴더의 잠금 — 프로세스가 끝날 때까지 쥔다(끝나면 커널이 푼다)
+	lockFile   *os.File    // 상태 폴더의 잠금 — 프로세스가 끝날 때까지 쥔다(끝나면 커널이 푼다)
+	logger     *log.Logger // 건너뛴 줄 · 읽지 못한 어제 파일의 WARN
 
 	mutex         sync.Mutex
 	day           string
@@ -42,7 +45,7 @@ const writeAccess = 0x2
 
 // Open 은 directory 를 만들고(없으면) 쓸 수 있는지 보고 잠근 뒤 오늘의 파일을 읽는다.
 // 쓸 수 없거나 다른 프로세스가 잠가 두었으면 오류(러너는 뜨지 않는다).
-func Open(directory string, dailyLimit int, now func() time.Time) (*Counter, error) {
+func Open(directory string, dailyLimit int, now func() time.Time, logger *log.Logger) (*Counter, error) {
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		return nil, fmt.Errorf("상태 폴더를 만들지 못했다: %w", err)
 	}
@@ -57,7 +60,7 @@ func Open(directory string, dailyLimit int, now func() time.Time) (*Counter, err
 		lockFile.Close()
 		return nil, fmt.Errorf("상태 폴더 %s 를 다른 러너가 쓰고 있다(잠금 %s): %w", directory, lockFileName, err)
 	}
-	counter := &Counter{directory: directory, dailyLimit: dailyLimit, now: now, lockFile: lockFile}
+	counter := &Counter{directory: directory, dailyLimit: dailyLimit, now: now, lockFile: lockFile, logger: logger}
 	counter.mutex.Lock()
 	defer counter.mutex.Unlock()
 	if err := counter.loadToday(); err != nil {
@@ -80,15 +83,17 @@ func (counter *Counter) loadToday() error {
 	if counter.day == today {
 		return nil
 	}
-	events, err := readEvents(counter.filePath(today))
+	events, err := counter.readEvents(counter.filePath(today))
 	if err != nil {
 		return err
 	}
 	year, month, day := moment.Local().Date()
 	lastHourOfYesterday := time.Date(year, month, day, 0, 0, 0, 0, time.Local).Add(-time.Hour)
-	yesterdayEvents, err := readEvents(counter.filePath(dayOf(lastHourOfYesterday)))
+	// 어제 파일은 최근 한 시간에만 쓴다 — 읽지 못하면 WARN 한 줄 뒤 건너뛴다(최근 한 시간이 덜 세어질 뿐 · 명세 §17).
+	yesterdayEvents, err := counter.readEvents(counter.filePath(dayOf(lastHourOfYesterday)))
 	if err != nil {
-		return err
+		counter.logger.Printf("WARN 어제의 하루 수 파일을 건너뛴다(최근 한 시간이 덜 세어진다): %v", err)
+		yesterdayEvents = nil
 	}
 	yesterdayTail := []event{}
 	for _, recorded := range yesterdayEvents {
@@ -100,8 +105,13 @@ func (counter *Counter) loadToday() error {
 	return nil
 }
 
+// maxLineBytes 는 하루 파일 한 줄의 상한 — 러너가 쓰는 줄은 수십 바이트다. 넘는 줄은 깨진 줄로 건너뛴다(명세 §17).
+const maxLineBytes = 4096
+
 // readEvents 는 하루 파일 하나의 줄을 읽는다. 파일이 없으면 빈 목록.
-func readEvents(path string) ([]event, error) {
+// 지나치게 긴 줄 · 꼴이 틀린 줄은 건너뛰고, 건너뛴 것이 있으면 파일마다 WARN 한 줄을 남긴다(명세 §17 — 그만큼 덜 세어질 뿐 뜬다).
+// 파일을 열거나 읽지 못하면 오류(부르는 쪽이 정한다 — 오늘 파일이면 뜨지 않고, 어제 파일이면 WARN 뒤 건너뛴다).
+func (counter *Counter) readEvents(path string) ([]event, error) {
 	events := []event{}
 	file, err := os.Open(path)
 	if os.IsNotExist(err) {
@@ -111,27 +121,59 @@ func readEvents(path string) ([]event, error) {
 		return nil, fmt.Errorf("하루 수의 파일을 읽지 못했다: %w", err)
 	}
 	defer file.Close()
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		fields := strings.Fields(scanner.Text())
-		if len(fields) < 2 {
+	reader := bufio.NewReaderSize(file, maxLineBytes)
+	skipped := 0
+	for {
+		line, tooLong, readErr := reader.ReadLine()
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			return nil, fmt.Errorf("하루 수의 파일을 읽지 못했다: %w", readErr)
+		}
+		if tooLong {
+			skipped++
+			for tooLong && readErr == nil { // 줄의 나머지를 버린다
+				_, tooLong, readErr = reader.ReadLine()
+			}
+			if readErr != nil && readErr != io.EOF {
+				return nil, fmt.Errorf("하루 수의 파일을 읽지 못했다: %w", readErr)
+			}
 			continue
 		}
-		seconds, parseErr := strconv.ParseInt(fields[1], 10, 64)
-		if parseErr != nil {
+		fields := strings.Fields(string(line))
+		if len(fields) == 0 {
 			continue
 		}
-		switch {
-		case fields[0] == "start":
-			events = append(events, event{at: time.Unix(seconds, 0), started: true})
-		case fields[0] == "end" && len(fields) == 3:
-			events = append(events, event{at: time.Unix(seconds, 0), status: fields[2]})
+		recorded, ok := parseEvent(fields)
+		if !ok {
+			skipped++
+			continue
 		}
+		events = append(events, recorded)
 	}
-	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("하루 수의 파일을 읽지 못했다: %w", err)
+	if skipped > 0 {
+		counter.logger.Printf("WARN 하루 수의 파일 %s 에서 읽을 수 없는 줄 %d개를 건너뛰었다(%d바이트 넘음 · 꼴이 틀림 — 그만큼 덜 센다)", path, skipped, maxLineBytes)
 	}
 	return events, nil
+}
+
+// parseEvent 는 줄 하나(`start <초>` · `end <초> <status>`)를 읽는다.
+func parseEvent(fields []string) (event, bool) {
+	if len(fields) < 2 {
+		return event{}, false
+	}
+	seconds, err := strconv.ParseInt(fields[1], 10, 64)
+	if err != nil {
+		return event{}, false
+	}
+	switch {
+	case fields[0] == "start" && len(fields) == 2:
+		return event{at: time.Unix(seconds, 0), started: true}, true
+	case fields[0] == "end" && len(fields) == 3:
+		return event{at: time.Unix(seconds, 0), status: fields[2]}, true
+	}
+	return event{}, false
 }
 
 func (counter *Counter) append(line string) error {
