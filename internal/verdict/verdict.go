@@ -6,6 +6,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -86,6 +87,7 @@ func ParseJUnit(document []byte) ([]TestResult, error) {
 		return nil, ErrUnreadable
 	}
 	results := make([]TestResult, 0, len(cases))
+	teardownErrors := make([]bool, 0, len(cases))
 	for _, testCase := range cases {
 		result := TestResult{Name: testCase.ClassName + "::" + testCase.Name, Outcome: OutcomePassed}
 		switch {
@@ -100,8 +102,46 @@ func ParseJUnit(document []byte) ([]TestResult, error) {
 			result.DurationSeconds = seconds
 		}
 		results = append(results, result)
+		teardownErrors = append(teardownErrors, testCase.Error != nil && strings.HasPrefix(testCase.Error.Message, teardownErrorPrefix))
 	}
-	return results, nil
+	return mergeTeardownErrors(results, teardownErrors), nil
+}
+
+// teardownErrorPrefix 는 pytest 가 fixture 정리의 실패를 따로 쓰는 <error> 의 message 머리.
+const teardownErrorPrefix = "failed on teardown"
+
+// mergeTeardownErrors 는 같은 이름이 정확히 둘이고 그 하나만 teardown 오류(<error message="failed on teardown …">)일 때
+// 둘을 그 테스트의 한 줄로 합친다 — outcome 은 error(통과가 아니다 · 명세 §16). pytest 는 본문이 실패한 테스트의 정리가
+// 실패하면 같은 이름의 항목을 하나 더 쓴다. 그 밖의 중복은 그대로 둬 Judge 가 duplicate_tests 로 본다.
+func mergeTeardownErrors(results []TestResult, teardownErrors []bool) []TestResult {
+	positions := map[string][]int{}
+	for index, result := range results {
+		positions[result.Name] = append(positions[result.Name], index)
+	}
+	merged := make([]TestResult, 0, len(results))
+	for index, result := range results {
+		pair := positions[result.Name]
+		if len(pair) != 2 || teardownErrors[pair[0]] == teardownErrors[pair[1]] {
+			merged = append(merged, result)
+			continue
+		}
+		if index == pair[1] {
+			continue // 앞 줄에 합쳤다
+		}
+		body, teardown := results[pair[0]], results[pair[1]]
+		if teardownErrors[pair[0]] {
+			body, teardown = teardown, body
+		}
+		message := teardown.Message
+		if body.Message != "" {
+			message = body.Message + "\n" + teardown.Message
+		}
+		merged = append(merged, TestResult{
+			Name: result.Name, Outcome: OutcomeError, Message: TruncateUTF8(message, MaxMessageBytes),
+			DurationSeconds: body.DurationSeconds + teardown.DurationSeconds,
+		})
+	}
+	return merged
 }
 
 func messageOf(text *junitText) string {

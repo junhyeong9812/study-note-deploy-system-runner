@@ -66,6 +66,13 @@ const Notice = "통과는 결과 파일(JUnit XML)의 테스트 이름이 기대
 	"러너는 정직한 풀이와 실수를 가르고, 파일로 테스트 도구를 가리는 길과 실행 중에 테스트 파일을 고치는 길을 막는다. " +
 	"테스트와 풀이가 한 프로세스에서 도는 한, 같은 프로세스 안에서 일부러 결과를 지어내는 코드(pytest 내부 바꾸기 · 결과 파일을 직접 쓰기 · sys.modules 바꾸기)는 막지 못한다."
 
+// ErrShuttingDown 은 러너가 내려가는 중(SIGTERM)이라 실행을 끊은 까닭 — 요청 맥락의 뿌리를 이 까닭으로 끊는다(cmd/runner).
+// 클라이언트가 끊은 것(까닭 context.Canceled)과 가르는 것은 interrupted 한 곳뿐이다.
+var ErrShuttingDown = errors.New("러너가 내려가는 중이다")
+
+// ReasonShuttingDown 은 러너가 내려가는 중이라 끊긴 실행의 runner_error 까닭(명세 §16).
+const ReasonShuttingDown = "shutting_down"
+
 // Result 는 한 실행의 끝.
 type Result struct {
 	Status          string
@@ -76,7 +83,7 @@ type Result struct {
 	OutputTruncated bool
 	Duration        time.Duration
 	ExitCode        int  // pytest 의 종료 코드(판정에 쓰지 않는다 — 로그에만). 모르면 -1
-	Cancelled       bool // 요청이 끊겨 멈췄다(응답을 받을 쪽이 없다)
+	Cancelled       bool // 클라이언트가 요청을 끊어 멈췄다(응답을 받을 쪽이 없다)
 }
 
 // Executor 는 컨테이너 하나로 제출 하나를 돌린다.
@@ -114,37 +121,45 @@ func (executor *Executor) Run(requestContext context.Context, parsed *submission
 	runContext, cancelRun := context.WithDeadline(requestContext, deadline)
 	defer cancelRun()
 
-	volumeCreated, containerID := false, ""
+	// 지울 이름은 만들기를 부르기 전에 정한다 — 엔진이 만들고 응답만 잃어도(명세 §16) 정해 둔 이름으로 지운다.
+	requestedContainerName, requestedVolumeName, containerID := "", "", ""
 	defer func() {
-		executor.Cleaner.RemoveRun(containerID, containerName, volumeName, volumeCreated)
+		executor.Cleaner.RemoveRun(containerID, requestedContainerName, requestedVolumeName)
 	}()
-
-	if err := executor.Engine.CreateVolume(runContext, volumeName, map[string]string{"type": "tmpfs", "device": "tmpfs", "o": workVolumeOptions}, labels); err != nil {
-		return stopped(runContext, requestContext, "볼륨 만들기", err)
+	// fail 은 단계의 오류를 끝으로 바꾼다(stopped) — 그때까지 읽은 출력은 싣는다.
+	fail := func(step string, err error) Result {
+		failed := stopped(runContext, requestContext, step, err)
+		failed.Output, failed.OutputTruncated = result.Output, result.OutputTruncated
+		return failed
 	}
-	volumeCreated = true
 
+	requestedVolumeName = volumeName
+	if err := executor.Engine.CreateVolume(runContext, volumeName, map[string]string{"type": "tmpfs", "device": "tmpfs", "o": workVolumeOptions}, labels); err != nil {
+		return fail("볼륨 만들기", err)
+	}
+
+	requestedContainerName = containerName
 	id, err := executor.Engine.CreateContainer(runContext, containerName, executor.containerConfiguration(volumeName, labels))
 	if err != nil {
-		return stopped(runContext, requestContext, "컨테이너 만들기", err)
+		return fail("컨테이너 만들기", err)
 	}
 	containerID = id
 	if err := executor.Engine.StartContainer(runContext, containerID); err != nil {
-		return stopped(runContext, requestContext, "컨테이너 시작", err)
+		return fail("컨테이너 시작", err)
 	}
 	archive, err := buildWorkspaceArchive(parsed, startedAt)
 	if err != nil {
 		return runnerError("작업 폴더의 tar 만들기", err)
 	}
 	if err := executor.Engine.PutArchive(runContext, containerID, workDirectory, archive); err != nil {
-		return stopped(runContext, requestContext, "파일 넣기", err)
+		return fail("파일 넣기", err)
 	}
 	execID, err := executor.Engine.CreateExec(runContext, containerID, engine.ExecOptions{
 		Command: pytestCommand, User: fmt.Sprintf("%d:%d", submissionUserID, submissionGroupID),
 		WorkingDir: sourceDirectory, Environment: containerEnvironment,
 	})
 	if err != nil {
-		return stopped(runContext, requestContext, "명령 만들기", err)
+		return fail("명령 만들기", err)
 	}
 
 	tail := &outputTail{}
@@ -152,28 +167,16 @@ func (executor *Executor) Run(requestContext context.Context, parsed *submission
 	result.Output, result.OutputTruncated = tail.result()
 
 	// 끝의 우선순위(명세 §15): 러너의 오류 → 시간 초과 → OOMKilled → 결과 파일.
-	if requestContext.Err() != nil {
-		result.Status, result.Cancelled = verdict.StatusRunnerError, true
-		result.Detail = "요청이 끊겼다"
-		return result
-	}
-	if errors.Is(runContext.Err(), context.DeadlineExceeded) {
-		result.Status = verdict.StatusTimeout
-		return result
-	}
-	if streamErr != nil {
-		failed := runnerError("명령의 출력 읽기", streamErr)
-		failed.Output, failed.OutputTruncated = result.Output, result.OutputTruncated
-		return failed
+	// 요청이 끊겼거나 기한이 지났으면 stopped 가 그 까닭으로 가른다(스트림의 오류보다 먼저).
+	if streamErr != nil || runContext.Err() != nil {
+		return fail("명령의 출력 읽기", streamErr)
 	}
 	if exitCode, running, err := executor.Engine.ExecExitCode(runContext, execID); err == nil && !running {
 		result.ExitCode = exitCode
 	}
 	state, err := executor.Engine.InspectContainer(runContext, containerID)
 	if err != nil {
-		failed := runnerError("컨테이너 조회", err)
-		failed.Output, failed.OutputTruncated = result.Output, result.OutputTruncated
-		return failed
+		return fail("컨테이너 조회", err)
 	}
 	if state.OOMKilled {
 		result.Status = verdict.StatusMemoryExceeded
@@ -181,10 +184,11 @@ func (executor *Executor) Run(requestContext context.Context, parsed *submission
 	}
 
 	document, readable, err := executor.readResultFile(runContext, containerID)
+	if err == nil && !readable && runContext.Err() != nil {
+		err = runContext.Err() // 기한 · 끊김에 꺼내기가 잘렸다 — 결과 파일의 탓(no_result)이 아니다
+	}
 	if err != nil {
-		failed := runnerError("결과 파일 꺼내기", err)
-		failed.Output, failed.OutputTruncated = result.Output, result.OutputTruncated
-		return failed
+		return fail("결과 파일 꺼내기", err)
 	}
 	if !readable {
 		result.Status, result.Reason = verdict.StatusIncomplete, verdict.ReasonNoResult
@@ -284,13 +288,22 @@ func runnerError(step string, err error) Result {
 	return Result{Status: verdict.StatusRunnerError, Reason: "engine_error", Detail: step + ": " + err.Error(), ExitCode: -1}
 }
 
-// stopped 는 준비 단계의 오류를 끝으로 바꾼다 — 기한이 지나 멈췄으면 timeout, 요청이 끊겼으면 Cancelled.
+// stopped 는 단계의 오류를 끝으로 바꾼다 — 요청이 끊겼으면 interrupted, 기한이 지나 멈췄으면 timeout, 그 밖은 runner_error.
 func stopped(runContext, requestContext context.Context, step string, err error) Result {
 	if requestContext.Err() != nil {
-		return Result{Status: verdict.StatusRunnerError, Cancelled: true, Detail: "요청이 끊겼다", ExitCode: -1}
+		return interrupted(requestContext)
 	}
 	if errors.Is(runContext.Err(), context.DeadlineExceeded) {
 		return Result{Status: verdict.StatusTimeout, ExitCode: -1}
 	}
 	return runnerError(step, err)
+}
+
+// interrupted 는 끊긴 요청의 끝 — 끊긴 까닭을 가르는 한 곳(명세 §16).
+// 러너가 내려가는 중이면 503 으로 답할 runner_error(shutting_down), 클라이언트가 끊었으면 Cancelled(답하지 않는다).
+func interrupted(requestContext context.Context) Result {
+	if errors.Is(context.Cause(requestContext), ErrShuttingDown) {
+		return Result{Status: verdict.StatusRunnerError, Reason: ReasonShuttingDown, Detail: "러너가 내려가는 중이라 실행을 멈췄다", ExitCode: -1}
+	}
+	return Result{Status: verdict.StatusRunnerError, Cancelled: true, Detail: "요청이 끊겼다", ExitCode: -1}
 }

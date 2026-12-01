@@ -164,7 +164,7 @@ func decodeInteger(raw json.RawMessage) (int64, bool) {
 
 func parseExpectedTests(parsed *Submission, raw json.RawMessage) *InvalidInput {
 	if parsed.Mode == ModeBaseline {
-		if !isAbsent(raw) {
+		if raw != nil { // 칸이 있으면 null 이어도 준 것이다(명세 §16)
 			return invalidf(ReasonBadExpectedTests, "baseline 에는 expected_tests 를 주지 않는다")
 		}
 		return nil

@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -33,9 +34,10 @@ func run(logger *log.Logger) error {
 	if err != nil {
 		return err
 	}
+	// 상태 폴더에 쓸 수 없거나 다른 러너가 잠가 두었으면 뜨지 않는다(명세 §16 — 러너는 하나만 돈다).
 	counter, err := usage.Open(settings.StateDirectory, settings.DailyLimit, time.Now)
 	if err != nil {
-		return err
+		return fmt.Errorf("RUNNER_STATE_DIR=%s: %w", settings.StateDirectory, err)
 	}
 	client := engine.New(settings.DockerSocket)
 	cleaner := &execution.Cleaner{Engine: client, Logger: logger, Now: time.Now}
@@ -49,8 +51,9 @@ func run(logger *log.Logger) error {
 		Logger:         logger,
 	}
 
-	rootContext, cancelRoot := context.WithCancel(context.Background())
-	defer cancelRoot()
+	// 요청 맥락의 뿌리 — 내릴 때 까닭 ErrShuttingDown 으로 끊어, 도는 실행이 클라이언트의 끊음과 갈라 503 으로 답하게 한다.
+	rootContext, cancelRoot := context.WithCancelCause(context.Background())
+	defer cancelRoot(execution.ErrShuttingDown)
 	go cleaner.SweepEvery(rootContext, execution.SweepInterval)
 
 	httpServer := &http.Server{
@@ -72,8 +75,8 @@ func run(logger *log.Logger) error {
 	case received := <-signals:
 		logger.Printf("INFO %v — 도는 실행을 멈추고(컨테이너를 지우고) 내린다", received)
 	}
-	// 도는 실행의 맥락을 끊는다 — 실행은 컨테이너를 지운 뒤 끝난다.
-	cancelRoot()
+	// 도는 실행의 맥락을 끊는다 — 실행은 컨테이너를 지운 뒤 503 runner_error(shutting_down)로 답하고 끝난다.
+	cancelRoot(execution.ErrShuttingDown)
 	shutdownContext, cancelShutdown := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancelShutdown()
 	if err := httpServer.Shutdown(shutdownContext); err != nil && !errors.Is(err, http.ErrServerClosed) {

@@ -14,7 +14,7 @@ services:
       - "${DOCKER_SOCKET_GID:?set-in-env}"          # 소켓의 그룹(stat -c %g /var/run/docker.sock) — 비root 로 소켓을 쓴다
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock   # 러너만 — 엔진을 부른다(제출 코드의 컨테이너에는 묶지 않는다)
-      - ./data:/var/lib/study-note-runner           # 하루 실행 수 — 다시 떠도 이어진다
+      - ./data:/var/lib/study-note-runner           # 하루 실행 수 · 잠금 — 먼저 만들어 uid 10100 소유로(README "띄우기")
     ports:
       - "${BIND_ADDR:?set-in-env}:17100:17100"      # LAN 에만 연다
     read_only: true
@@ -27,7 +27,7 @@ services:
         max-size: "10m"
         max-file: "3"
     healthcheck:
-      # localhost 금지 — 컨테이너 안에서 ::1 로 풀릴 수 있다
+      # localhost 금지 — 컨테이너 안에서 ::1 로 풀릴 수 있다. /health 가 503(degraded)이면 wget 이 1 로 끝나 unhealthy
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:17100/health"]
       interval: 30s
       timeout: 5s

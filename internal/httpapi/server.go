@@ -99,7 +99,10 @@ func (server *Server) handleRuns(writer http.ResponseWriter, request *http.Reque
 			refuseBeforeBody(writer, http.StatusRequestEntityTooLarge, "too_large")
 			return
 		}
+		// 몸을 다 받지 못했다 — 접속 줄의 상태도 실제로 보낸 400 이 된다(명세 §16).
 		server.Logger.Printf("WARN %s:runner:몸을 읽지 못했다: %v", requestIDOf(request), err)
+		writer.Header().Set("Connection", "close")
+		writeJSON(writer, http.StatusBadRequest, map[string]string{"status": "invalid_input", "reason": "bad_body", "detail": "몸을 다 받지 못했다"})
 		return
 	}
 
@@ -197,16 +200,31 @@ func (server *Server) execute(writer http.ResponseWriter, request *http.Request,
 func (server *Server) handleHealth(writer http.ResponseWriter, request *http.Request) {
 	ctx, cancel := context.WithTimeout(request.Context(), 5*time.Second)
 	defer cancel()
-	present, err := server.Executor.ImagePresent(ctx)
-	if err != nil {
-		server.Logger.Printf("WARN %s:runner:헬스: 이미지 조회 실패: %v", requestIDOf(request), err)
+	present, imageErr := server.Executor.ImagePresent(ctx)
+	if imageErr != nil {
+		server.Logger.Printf("WARN %s:runner:헬스: 이미지 조회 실패: %v", requestIDOf(request), imageErr)
 	}
-	writeJSON(writer, http.StatusOK, map[string]any{
-		"status":            "ok",
+	var ownContainers any // 엔진에 닿지 못하면 null(모른다)
+	count, listErr := server.Cleaner.OwnContainers(ctx)
+	if listErr != nil {
+		server.Logger.Printf("WARN %s:runner:헬스: 컨테이너 목록 실패: %v", requestIDOf(request), listErr)
+	} else {
+		ownContainers = count
+	}
+	// 거짓 정상을 말하지 않는다(명세 §16): 엔진에 닿지 못하거나 이미지가 없으면 503 degraded.
+	engineReachable := imageErr == nil && listErr == nil
+	status, httpStatus := "ok", http.StatusOK
+	if !engineReachable || !present {
+		status, httpStatus = "degraded", http.StatusServiceUnavailable
+	}
+	writeJSON(writer, httpStatus, map[string]any{
+		"status":            status,
 		"running":           server.running.Load(),
 		"runtime":           server.Runtime(ctx),
+		"engine_reachable":  engineReachable,
 		"image_present":     present,
 		"leaked_containers": server.Cleaner.LeakedContainers(),
+		"own_containers":    ownContainers,
 	})
 }
 

@@ -70,23 +70,32 @@ func retry(action func(ctx context.Context) error) error {
 	return err
 }
 
-// RemoveRun 은 실행 하나의 컨테이너(이름으로 — 만들기가 기한에 걸려 ID 를 받지 못했어도)와 볼륨을 지운다.
-// containerID 가 비어도 이름으로 지운다. 볼륨을 만들지 않았으면 아무것도 만들지 않은 것이다.
-func (cleaner *Cleaner) RemoveRun(containerID, containerName, volumeName string, volumeCreated bool) {
-	if !volumeCreated {
+// RemoveRun 은 실행 하나가 만들기를 부른 컨테이너와 볼륨을 지운다 — 응답을 잃어 만들어졌는지 모르는 것도
+// 정해 둔 이름으로 지운다(이미 없으면 엔진의 404 라 오류가 아니다). 이름이 비면 만들기를 부르지 않은 것이다.
+// containerID 를 받았으면 ID 로, 아니면 이름으로 지운다.
+func (cleaner *Cleaner) RemoveRun(containerID, containerName, volumeName string) {
+	if containerName != "" {
+		target := containerName
+		if containerID != "" {
+			target = containerID
+		}
+		if err := retry(func(ctx context.Context) error { return cleaner.Engine.RemoveContainer(ctx, target) }); err != nil {
+			cleaner.markLeaked(containerName, true)
+			cleaner.Logger.Printf("ERROR 컨테이너를 %d번 지우지 못했다(1분마다의 정리가 다시 지운다) container=%s: %v", removeAttempts, containerName, err)
+		}
+	}
+	if volumeName == "" {
 		return
-	}
-	target := containerName
-	if containerID != "" {
-		target = containerID
-	}
-	if err := retry(func(ctx context.Context) error { return cleaner.Engine.RemoveContainer(ctx, target) }); err != nil {
-		cleaner.markLeaked(containerName, true)
-		cleaner.Logger.Printf("ERROR 컨테이너를 %d번 지우지 못했다(1분마다의 정리가 다시 지운다) container=%s: %v", removeAttempts, containerName, err)
 	}
 	if err := retry(func(ctx context.Context) error { return cleaner.Engine.RemoveVolume(ctx, volumeName) }); err != nil {
 		cleaner.Logger.Printf("ERROR 볼륨을 %d번 지우지 못했다(1분마다의 정리가 다시 지운다) volume=%s: %v", removeAttempts, volumeName, err)
 	}
+}
+
+// OwnContainers 는 지금 엔진에 있는 자기 표지의 컨테이너 수(멈춘 것 · 러너가 만들지 않은 것 · 다시 뜨기 전의 고아 포함 — 명세 §16).
+func (cleaner *Cleaner) OwnContainers(ctx context.Context) (int, error) {
+	containers, err := cleaner.Engine.ListContainers(ctx, ownerLabelSelector)
+	return len(containers), err
 }
 
 // isStale 은 표지 runner.created(유닉스 초)가 7분 넘게 지났는가. 표지가 없거나 읽을 수 없으면 false(건드리지 않는다).

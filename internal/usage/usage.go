@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -25,21 +26,42 @@ type Counter struct {
 	directory  string
 	dailyLimit int // 0 은 끔
 	now        func() time.Time
+	lockFile   *os.File // 상태 폴더의 잠금 — 프로세스가 끝날 때까지 쥔다(끝나면 커널이 푼다)
 
-	mutex  sync.Mutex
-	day    string
-	events []event
+	mutex         sync.Mutex
+	day           string
+	events        []event
+	yesterdayTail []event // 어제 파일에서 자정 전 한 시간의 것 — last_hour 가 자정을 넘어도 맞게(명세 §16)
 }
 
-// Open 은 directory 를 만들고(없으면) 오늘의 파일을 읽는다.
+// lockFileName 은 상태 폴더의 잠금 파일 — 같은 폴더를 쓰는 러너는 하나뿐이다(하루 수 · 바쁨의 전제 · 명세 §16).
+const lockFileName = "runner.lock"
+
+// writeAccess 는 access(2) 의 W_OK.
+const writeAccess = 0x2
+
+// Open 은 directory 를 만들고(없으면) 쓸 수 있는지 보고 잠근 뒤 오늘의 파일을 읽는다.
+// 쓸 수 없거나 다른 프로세스가 잠가 두었으면 오류(러너는 뜨지 않는다).
 func Open(directory string, dailyLimit int, now func() time.Time) (*Counter, error) {
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		return nil, fmt.Errorf("상태 폴더를 만들지 못했다: %w", err)
 	}
-	counter := &Counter{directory: directory, dailyLimit: dailyLimit, now: now}
+	if err := syscall.Access(directory, writeAccess); err != nil {
+		return nil, fmt.Errorf("상태 폴더 %s 에 쓸 수 없다: %w", directory, err)
+	}
+	lockFile, err := os.OpenFile(filepath.Join(directory, lockFileName), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("상태 폴더의 잠금 파일을 열지 못했다: %w", err)
+	}
+	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		lockFile.Close()
+		return nil, fmt.Errorf("상태 폴더 %s 를 다른 러너가 쓰고 있다(잠금 %s): %w", directory, lockFileName, err)
+	}
+	counter := &Counter{directory: directory, dailyLimit: dailyLimit, now: now, lockFile: lockFile}
 	counter.mutex.Lock()
 	defer counter.mutex.Unlock()
 	if err := counter.loadToday(); err != nil {
+		lockFile.Close()
 		return nil, err
 	}
 	return counter, nil
@@ -51,42 +73,65 @@ func (counter *Counter) filePath(day string) string {
 	return filepath.Join(counter.directory, "usage-"+day+".log")
 }
 
-// loadToday 는 날이 바뀌었으면 오늘의 파일을 다시 읽는다(mutex 를 쥔 채로 부른다).
+// loadToday 는 날이 바뀌었으면 오늘의 파일과 어제 파일의 끝부분(자정 전 한 시간)을 다시 읽는다(mutex 를 쥔 채로 부른다).
 func (counter *Counter) loadToday() error {
-	today := dayOf(counter.now())
+	moment := counter.now()
+	today := dayOf(moment)
 	if counter.day == today {
 		return nil
 	}
-	events := []event{}
-	file, err := os.Open(counter.filePath(today))
-	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("하루 수의 파일을 읽지 못했다: %w", err)
+	events, err := readEvents(counter.filePath(today))
+	if err != nil {
+		return err
 	}
-	if err == nil {
-		defer file.Close()
-		scanner := bufio.NewScanner(file)
-		for scanner.Scan() {
-			fields := strings.Fields(scanner.Text())
-			if len(fields) < 2 {
-				continue
-			}
-			seconds, parseErr := strconv.ParseInt(fields[1], 10, 64)
-			if parseErr != nil {
-				continue
-			}
-			switch {
-			case fields[0] == "start":
-				events = append(events, event{at: time.Unix(seconds, 0), started: true})
-			case fields[0] == "end" && len(fields) == 3:
-				events = append(events, event{at: time.Unix(seconds, 0), status: fields[2]})
-			}
-		}
-		if err := scanner.Err(); err != nil {
-			return fmt.Errorf("하루 수의 파일을 읽지 못했다: %w", err)
+	year, month, day := moment.Local().Date()
+	lastHourOfYesterday := time.Date(year, month, day, 0, 0, 0, 0, time.Local).Add(-time.Hour)
+	yesterdayEvents, err := readEvents(counter.filePath(dayOf(lastHourOfYesterday)))
+	if err != nil {
+		return err
+	}
+	yesterdayTail := []event{}
+	for _, recorded := range yesterdayEvents {
+		if !recorded.at.Before(lastHourOfYesterday) {
+			yesterdayTail = append(yesterdayTail, recorded)
 		}
 	}
-	counter.day, counter.events = today, events
+	counter.day, counter.events, counter.yesterdayTail = today, events, yesterdayTail
 	return nil
+}
+
+// readEvents 는 하루 파일 하나의 줄을 읽는다. 파일이 없으면 빈 목록.
+func readEvents(path string) ([]event, error) {
+	events := []event{}
+	file, err := os.Open(path)
+	if os.IsNotExist(err) {
+		return events, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("하루 수의 파일을 읽지 못했다: %w", err)
+	}
+	defer file.Close()
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		fields := strings.Fields(scanner.Text())
+		if len(fields) < 2 {
+			continue
+		}
+		seconds, parseErr := strconv.ParseInt(fields[1], 10, 64)
+		if parseErr != nil {
+			continue
+		}
+		switch {
+		case fields[0] == "start":
+			events = append(events, event{at: time.Unix(seconds, 0), started: true})
+		case fields[0] == "end" && len(fields) == 3:
+			events = append(events, event{at: time.Unix(seconds, 0), status: fields[2]})
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("하루 수의 파일을 읽지 못했다: %w", err)
+	}
+	return events, nil
 }
 
 func (counter *Counter) append(line string) error {
@@ -180,16 +225,21 @@ func (counter *Counter) Snapshot() (Snapshot, error) {
 	if err := counter.loadToday(); err != nil {
 		return Snapshot{}, err
 	}
-	// 단순화: last_hour 는 오늘의 파일만 본다 — 자정 뒤 한 시간 동안은 어제 끝의 실행이 빠진다, 어드민(P8)이 한 시간의 수를 경계 없이 보여야 하면 어제 파일도 읽는다.
-	hourAgo := counter.now().Add(-time.Hour)
-	window := func(since time.Time) Window {
-		byStatus := map[string]int{}
-		for _, recorded := range counter.events {
-			if !recorded.started && !recorded.at.Before(since) {
+	window := func(events []event, since time.Time) Window {
+		total, byStatus := 0, map[string]int{}
+		for _, recorded := range events {
+			if recorded.at.Before(since) {
+				continue
+			}
+			if recorded.started {
+				total++
+			} else {
 				byStatus[recorded.status]++
 			}
 		}
-		return Window{Total: counter.startedCount(since), ByStatus: byStatus}
+		return Window{Total: total, ByStatus: byStatus}
 	}
-	return Snapshot{Today: window(time.Time{}), LastHour: window(hourAgo)}, nil
+	// 최근 한 시간은 자정을 넘어도 맞다 — 어제 파일의 끝부분을 함께 본다(명세 §16).
+	lastHourEvents := append(append([]event{}, counter.yesterdayTail...), counter.events...)
+	return Snapshot{Today: window(counter.events, time.Time{}), LastHour: window(lastHourEvents, counter.now().Add(-time.Hour))}, nil
 }

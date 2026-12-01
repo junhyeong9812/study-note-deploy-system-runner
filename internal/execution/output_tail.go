@@ -45,7 +45,7 @@ func (tail *outputTail) result() (string, bool) {
 }
 
 // copyMultiplexed 는 Docker 의 다중화 스트림(8바이트 머리 + 내용)에서 stdout 과 stderr 를 섞어 destination 에 쓴다.
-// 스트림이 끝나면(io.EOF) nil.
+// 틀과 틀 사이에서 스트림이 끝나면(io.EOF) nil. 틀의 머리나 몸 중간에서 끝나면 io.ErrUnexpectedEOF(명세 §16 — 조용히 정상으로 넘기지 않는다).
 func copyMultiplexed(destination io.Writer, stream io.Reader) error {
 	header := make([]byte, 8)
 	buffer := make([]byte, 32<<10)
@@ -57,8 +57,12 @@ func copyMultiplexed(destination io.Writer, stream io.Reader) error {
 			return err
 		}
 		remaining := int64(binary.BigEndian.Uint32(header[4:8]))
-		if _, err := io.CopyBuffer(destination, io.LimitReader(stream, remaining), buffer); err != nil {
+		copied, err := io.CopyBuffer(destination, io.LimitReader(stream, remaining), buffer)
+		if err != nil {
 			return err
+		}
+		if copied < remaining {
+			return io.ErrUnexpectedEOF
 		}
 	}
 }

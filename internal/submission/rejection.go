@@ -1,6 +1,7 @@
 package submission
 
 import (
+	"slices"
 	"sort"
 	"strings"
 )
@@ -55,9 +56,17 @@ func (parsed *Submission) RejectedPaths() []string {
 	return rejected
 }
 
+// bytecodeDirectory 는 어느 깊이에 있든 그 아래를 거절하는 폴더(바이트코드의 자리 — 명세 §16).
+const bytecodeDirectory = "__pycache__"
+
 func isRejected(path string, testPaths, testTopLevelNames map[string]bool) bool {
-	lastSegment := path[strings.LastIndex(path, "/")+1:]
+	segments := strings.Split(path, "/")
+	lastSegment := segments[len(segments)-1]
 	if rejectedFileNames[lastSegment] || strings.HasSuffix(lastSegment, ".pth") {
+		return true
+	}
+	// 바이트코드는 내용이 UTF-8 이어도 거절한다(명세 §16).
+	if strings.HasSuffix(lastSegment, ".pyc") || strings.HasSuffix(lastSegment, ".pyo") || slices.Contains(segments[:len(segments)-1], bytecodeDirectory) {
 		return true
 	}
 	name := topLevelName(path)
