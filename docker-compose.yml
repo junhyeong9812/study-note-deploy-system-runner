@@ -1,0 +1,36 @@
+# 러너 — 제출 코드를 격리 컨테이너에서 돌린다. 부르는 쪽은 backend 뿐(비밀값 + LAN 주소에만 연다).
+# 처음 올릴 때: README 의 "띄우기". 제출 코드의 이미지는 먼저 만들어 둔다(러너는 받아 오지 않는다):
+#   docker build -t runner-python:1 images/python
+services:
+  runner:
+    build: .
+    image: runner-app:${IMAGE_TAG:-local}
+    container_name: runner-app
+    env_file: .env                                  # 비밀값 · 설정 — 서버에만 있다(.env.example 참고)
+    environment:
+      RUNNER_ADDR: 0.0.0.0:17100                    # 컨테이너 안에서 듣는 주소 — 밖으로는 아래 ports 의 LAN 주소로만
+      RUNNER_STATE_DIR: /var/lib/study-note-runner  # 하루 수의 기록 — 아래 볼륨과 짝
+    group_add:
+      - "${DOCKER_SOCKET_GID:?set-in-env}"          # 소켓의 그룹(stat -c %g /var/run/docker.sock) — 비root 로 소켓을 쓴다
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock   # 러너만 — 엔진을 부른다(제출 코드의 컨테이너에는 묶지 않는다)
+      - ./data:/var/lib/study-note-runner           # 하루 실행 수 · 잠금 — 먼저 만들어 uid 10100 소유로(README "띄우기")
+    ports:
+      - "${BIND_ADDR:?set-in-env}:17100:17100"      # LAN 에만 연다
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      # localhost 금지 — 컨테이너 안에서 ::1 로 풀릴 수 있다. /health 가 503(degraded)이면 wget 이 1 로 끝나 unhealthy
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:17100/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+    stop_grace_period: 90s                          # 도는 실행의 컨테이너 · 볼륨을 지우고 내린다 — 러너가 기다리는 기한(84초)보다 길게(README "띄우기")

@@ -1,3 +1,142 @@
-# study-note-deploy-system-runner
+# runner — 제출한 코드를 격리 컨테이너에서 준비된 테스트로 돌린다
 
-제출한 코드를 격리된 컨테이너에서 준비된 테스트로 돌려 테스트마다의 결과를 내는 러너.
+backend 가 보낸 제출물(폴더 · 파일)과 문제의 테스트를 **제출마다 새 컨테이너**에 넣고, 고정 명령(pytest)으로 돌려 결과 파일(JUnit XML)로 판정한다. 컨테이너는 네트워크 · 비밀값 · 쓸 수 있는 루트 · root · 권한이 없고, CPU · 메모리 · 프로세스 · 시간 · 출력에 상한이 있다. 끝나면(시간 초과 · 요청이 끊김 포함) 컨테이너와 그 파일을 지운 뒤에 답한다.
+
+Go 표준 라이브러리만 쓴다(외부 모듈 0). Docker 엔진은 유닉스 소켓 위의 HTTP 로 직접 부른다.
+
+## 길과 응답
+
+| 길 | 머리글 | 하는 일 |
+|---|---|---|
+| `POST /runs` | `X-Runner-Secret` | 제출 하나를 돌려 판정한다. 비밀값이 틀리면 몸을 읽기 전에 401 |
+| `GET /health` | 없음 | 200 `{"status":"ok","running":0,"runtime":"runc","engine_reachable":true,"image_present":true,"leaked_containers":0,"own_containers":0}` — 엔진에 닿지 못하거나 이미지가 없으면 **503** `"status":"degraded"`(아래 "운영에서 볼 것") |
+| `GET /usage` | `X-Runner-Settings-Secret` | 오늘 · 최근 한 시간의 실행 수와 결과별 수(제출의 내용은 없다) |
+
+요청 `POST /runs`:
+
+```json
+{"mode": "baseline|judge", "language": "python", "time_limit_seconds": 60,
+ "files": [{"path": "lru/cache.py", "content_base64": "…"}],
+ "tests": [{"path": "test_lru_cache.py", "content_base64": "…"}],
+ "expected_tests": ["test_lru_cache::test_get"]}
+```
+
+- `tests` 의 경로는 문제의 `tests/` **안에서의** 상대 경로이고 실행 폴더의 루트에 놓인다. 같은 경로의 제출 파일은 테스트의 것으로 덮인다(`overwritten_paths`).
+- `baseline` 은 `expected_tests` 없이 돌리고(칸이 있으면 `null` 이어도 422 `bad_expected_tests`), 응답의 `tests[].name` 이 그 문제의 기대 목록이 된다. `judge` 는 `expected_tests` 가 필수다.
+- 모르는 칸은 받지 않는다(422 `unknown_field`) — 요청의 글이 이미지 · 명령 · 마운트 · 런타임 · 상한을 고르지 못한다.
+
+응답(차례대로 먼저 걸리는 것):
+
+| HTTP | `status` | 경우 |
+|---|---|---|
+| 401 | `unauthorized` | 비밀값 없음 · 틀림 |
+| 413 | `too_large` | 몸 > 4MiB(다 읽지 않는다) |
+| 400 | `invalid_input` + `reason: bad_body` | 몸을 다 받지 못했다(`Content-Length` 보다 적게 오고 끊김) |
+| 422 | `invalid_input` + `reason` | 입력의 검사(파일 200개 · 하나 256KiB · 합 2MiB · 경로의 꼴 · 깊이 32 · 겹침 · 대소문자 · UTF-8 · base64 · `time_limit_seconds` 1~300 · `expected_tests` 1~2,000개 · JSON · 모르는 칸) |
+| 422 | `rejected` + `rejected_paths` | 테스트 도구를 가리는 제출 파일(아래) |
+| 429 | `busy` | 이미 하나가 돈다 — 기다리게 하지 않는다 |
+| 429 | `limit_reached` | 오늘의 실행 수가 `RUNNER_DAILY_LIMIT` 에 닿았다 |
+| 503 | `runner_error` | 이미지 없음(`image_missing` — 받아 오지 않는다) · 엔진 오류(`engine_error` — 엔진의 응답을 잃음 · exec 의 출력이 틀 중간에서 끊김 포함) · 하루 수의 기록 실패(`state_error`) · 러너가 내려가는 중(SIGTERM)이라 멈춘 실행(`shutting_down`) |
+| 200 | `timeout` | 벽시계 `time_limit_seconds` + 10초를 넘겨 죽였다(종료 코드가 137 이어도 · 테스트가 끝난 뒤 결과를 꺼내다 기한이 지나도) |
+| 200 | `memory_exceeded` | Docker 의 `OOMKilled` |
+| 200 | `incomplete` + `reason` | 결과 파일 없음 · 깨짐 · 1MiB 초과 · 일반 파일 아님(`no_result`) · 0개(`no_tests`) · 같은 이름 두 번(`duplicate_tests` — 단 둘 가운데 하나가 pytest 의 fixture 정리 실패 `failed on teardown …` 이면 그 테스트의 한 줄 `error` 로 합친다 → `failed`) · 기대한 이름이 없음(`missing_tests`) · 기대하지 않은 이름(`unexpected_tests`) · 건너뜀 · xfail(`skipped`) |
+| 200 | `failed` | 실패 · 오류가 하나라도 |
+| 200 | `passed` | 이름이 기대 목록과 정확히 같고(baseline 은 1개 이상) 전부 통과 |
+
+실행한 요청의 몸: `status` · `reason` · `tests[{name, outcome, message(4KiB 까지), duration_seconds}]` · `output`(표준 출력 + 오류의 끝 64KiB) · `output_truncated` · `duration_seconds` · `overwritten_paths` · `runtime` · `notice`(아래 "통과가 보장하는 범위"). 테스트 이름 = JUnit 의 `classname::name`(예: `test_boundaries::test_x[half_open]`).
+
+**거절하는 제출 파일**: 마지막 조각이 `conftest.py` · `pytest.ini` · `pyproject.toml` · `tox.ini` · `setup.cfg` · `setup.py` · `pytest.py` · `sitecustomize.py` · `usercustomize.py` · `*.pth` · `*.pyc` · `*.pyo`(어느 깊이든) · `__pycache__/` 아래의 모든 파일(어느 깊이든 — 내용이 UTF-8 이어도) · 최상위 이름이 `pytest` · `_pytest` · Python 3.12 표준 라이브러리 이름 · 테스트 쪽 최상위 이름(경로까지 같으면 덮어쓰기). 최상위 이름은 한 조각이면 `.py` 를 뗀 것, 두 조각 이상이면 첫 폴더.
+
+## 한 실행의 차례
+
+1. tmpfs 를 쓰는 볼륨(`runner-work-…` · 64MiB · root 0755 · `nosuid,nodev,noexec`)을 만든다.
+2. 컨테이너(`runner-run-…`)를 대기 상태(`sleep infinity`)로 띄운다 — 네트워크 none(+`NetworkDisabled`) · 읽기 전용 루트 · uid/gid 10001 · `CapDrop: ALL` · `no-new-privileges` · 프로세스 128 · 메모리 512MiB(swap 0) · CPU 1.0 · `IpcMode: none`(/dev/shm 없음) · 로그 256KiB 하나 · 환경 변수는 코드의 고정 목록뿐 · 표지 `runner.owner=study-note-runner` · `runner.created=<유닉스 초>`.
+3. 러너가 만든 tar 를 엔진의 archive API 로 `/work` 에 푼다: `/work/src`(제출 위에 테스트를 덮은 것 — root 소유 · 파일 0444 · 폴더 0555)와 `/work/tmp`(uid 10001 · 0700 — `HOME` · `TMPDIR` · 결과 파일). 일반 파일과 폴더만 싣는다(링크 · 특수 파일 없음). 호스트의 경로를 묶지 않는다.
+   - `--tmpfs` 마운트에는 archive API 로 넣을 수 없다(숨겨지거나 "읽기 전용 루트"로 거절 — 실측). tmpfs 볼륨은 도는 컨테이너에서만 보이므로 이 차례로 한다.
+4. exec 로 고정 명령: `python -P -m pytest -c /etc/runner/pytest.ini --rootdir=/work/src -p no:cacheprovider --junitxml=/work/tmp/result.xml -q`(실행 폴더 `/work/src` · uid 10001). 출력은 끝 64KiB 만 메모리에 둔다.
+5. 결과 파일 하나를 archive API 로 꺼낸다(링크를 따라가지 않는다 · 일반 파일이고 1MiB 이하일 때만 읽는다).
+6. 판정한 뒤 컨테이너(강제 · 익명 볼륨과 함께)와 볼륨을 지우고 답한다. 만들기를 부른 것은 응답을 잃었어도 정해 둔 이름으로 지운다. 지우기는 요청의 취소와 무관한 맥락에서 3번까지(한 번의 기한 10초 · 사이 1초) 하고, 그래도 안 되면 ERROR 줄과 `/health` 의 `leaked_containers`.
+
+**준비 단계의 끊김**(1~3): 엔진의 상태를 바꾸는 호출(볼륨 만들기 · 컨테이너 만들기 · 시작 · 파일 넣기)은 요청의 취소와 무관한 자체 기한(15초)에서 엔진의 답을 끝까지 받는다 — 끊김이 호출을 도중에 끊어 "엔진이 만들었는지 모르는 것"을 남기지 않는다. 끊김(클라이언트 · 내려가는 중 · 시간 초과)은 단계와 단계 사이에서만 보고, 본 뒤에는 그때까지 만든 것(이름 · ID)을 전부 지운다. 지우기는 늘 만들기의 답을 받은 뒤에 돈다.
+
+끊긴 실행: 클라이언트가 끊으면 지우고 답하지 않는다(`/usage` 의 `cancelled` — 실행 전에 이미지 · 런타임을 묻는 사이에 끊겨도 같다. 그때는 `total` 에 들지 않고 결과별 수에만 든다). 러너가 SIGTERM 으로 내려가면 도는 실행을 멈추고 지운 뒤 503 `runner_error`(`reason: shutting_down`)로 답하고 끝난다 — 실행 전(이미지 · 런타임을 묻는 사이)이어도 `shutting_down` 이다. 러너는 그 지우기가 끝나기를 **84초까지** 기다린다(끊길 때 돌던 엔진 호출 15초 + 컨테이너 · 볼륨 지우기 각각 3번 × 10초 + 쉼 = 79초 + 응답을 쓰는 여유) — compose 의 `stop_grace_period` 는 이보다 긴 90초다(아래 "띄우기").
+
+뜰 때와 1분마다, 표지가 `runner.owner=study-note-runner` 이고 이름이 `runner-` 로 시작하며 `runner.created` 가 7분 넘게 지난 컨테이너 · 볼륨만 지운다(다른 인스턴스가 지금 돌리는 것 · 표지가 없거나 다른 것은 건드리지 않는다 · `prune` 없음).
+
+## '통과'가 보장하는 범위와 한계 (명세 §15)
+
+- 러너는 **정직한 풀이와 실수**를 가른다: 결과 파일의 테스트 이름이 기대 목록과 정확히 같고 전부 통과일 때만 `passed` — 종료 코드를 믿지 않으므로 `os._exit(0)` · 수집 오류 · 건너뜀 · 빠짐 · 0개는 통과가 아니다.
+- **파일로 테스트 도구를 가리는 길**(루트의 `pytest.py` · 설정 파일의 `addopts` · 하위 폴더의 `conftest.py` · `python_files` 바꾸기 · 테스트 보조 모듈을 가리는 패키지)은 거절하고, **실행 중에 테스트 파일을 고치는 길**은 `/work/src` 의 소유와 권한으로 막는다.
+- **막지 못하는 것**: 테스트와 풀이가 한 프로세스에서 도는 한, 같은 프로세스 안에서 일부러 결과를 지어내는 코드(import 될 때 pytest 내부를 바꾸기 · 결과 파일을 직접 쓰고 `os._exit` · `sys.modules` 바꾸기)는 막지 못한다. "주인만 쓴다"(통과의 기록은 주인 자신의 공부 기록이다)의 전제 아래 받아들인 한계이고, 응답의 `notice` 에도 적는다.
+- 테스트별 시간 초과는 따로 보이지 않는다(문제가 스스로 걸면 `failed`). 실행 전체의 시간 초과만 `timeout`.
+
+## 쓸 수 있는 곳 (컨테이너 안 — 실측)
+
+이 구현으로 `blackbox/testdata/iso/writes` 탐침을 돌린 결과(2026-12-01 · Docker 29.1.3 · runc · uid 10001): 마운트마다 새 파일을 만들어 봐서 **만들 수 있는 곳은 `/work/tmp` 아래와 `/dev/mqueue` 뿐**이다.
+
+| 자리 | 새 파일 |
+|---|---|
+| `/`(overlay `ro`) · `/etc` · `/tmp` · `/var/tmp` · `/root` · site-packages | 안 됨(읽기 전용 루트) |
+| `/work`(tmpfs 볼륨 · root 0755) · `/work/src`(root · 0555/0444) | 안 됨 — 고치기 · 지우기 · 이름 바꾸기 · chmod 도 안 됨 |
+| `/work/tmp`(uid 10001 · 0700) | 됨 — `HOME` · `TMPDIR` · 결과 파일 |
+| `/dev`(tmpfs) · `/dev/pts` | 안 됨 |
+| `/dev/shm` | 없음(`IpcMode: none`) |
+| **`/dev/mqueue`** | **됨** — POSIX 메시지 큐의 자리. 컨테이너만의 IPC 이름공간에 있고 RLIMIT_MSGQUEUE(기본 약 800KB)로 묶이며 컨테이너와 함께 사라진다. 파일 저장소가 아니므로 받아들인다 |
+
+## 설정 (환경 변수)
+
+| 이름 | 기본 | 뜻 |
+|---|---|---|
+| `RUNNER_ADDR` | (필수) | 듣는 주소. 러너는 이 주소를 검사하지 않는다 — 컨테이너 안에서는 `0.0.0.0:17100` 으로 듣고 compose 가 `BIND_ADDR`(LAN 주소)로만 내보낸다. **맨 실행 파일로 띄울 때는 LAN 주소나 루프백 주소(`192.168.x.x:17100` · `127.0.0.1:17100`)로** 준다(`0.0.0.0` 이면 모든 망에 열린다) |
+| `RUNNER_SECRET` | (필수) | `POST /runs` 의 비밀값. 없으면 뜨지 않는다 |
+| `RUNNER_SETTINGS_SECRET` | 빔 | `GET /usage` 의 비밀값(비면 늘 401) |
+| `RUNNER_DOCKER_SOCKET` | `/var/run/docker.sock` | 엔진의 소켓 |
+| `RUNNER_CONTAINER_RUNTIME` | 빔(엔진의 기본) | 컨테이너 런타임(gVisor 를 깔면 `runsc`). 엔진이 모르면 `runner_error`. 비면 응답 · 헬스의 `runtime` 은 엔진의 `/info` 에 묻는다(한 번에 2초까지 — 못 읽으면 빈 이름이고 다음에 다시 묻는다. `/info` 가 붙잡혀도 `/health` 는 5초 안에 답한다) |
+| `RUNNER_IMAGE_PYTHON` | `runner-python:1` | 제출 코드를 돌리는 이미지(`images/python`). 받아 오지 않는다 |
+| `RUNNER_DAILY_LIMIT` | `500` | 하루 실행 수의 상한(`0` 은 끔). 세는 것은 컨테이너까지 간 요청 |
+| `RUNNER_STATE_DIR` | `/var/lib/study-note-runner` | 하루 수의 기록(`usage-YYYY-MM-DD.log` — `start <초>` · `end <초> <status>` 줄)과 잠금 파일 `runner.lock`. 다시 떠도 이어진다. 4KiB 넘는 줄 · 꼴이 틀린 줄은 파일마다 `WARN` 한 줄을 남기고 건너뛰며(그만큼 덜 센다), 어제 파일(최근 한 시간에만 쓴다)을 읽지 못하면 `WARN` 뒤 건너뛴다. 오늘 파일을 읽지 못하면 뜨지 않는다 |
+
+러너는 호스트의 환경 변수를 컨테이너에 넘기지 않는다.
+
+**상태 폴더와 잠금**: 러너는 뜰 때 `RUNNER_STATE_DIR` 에 쓸 수 있는지 보고, 그 폴더의 `runner.lock` 을 잠근다(`flock` — 프로세스가 끝나면 SIGKILL 이어도 커널이 푼다). 쓸 수 없거나 다른 러너가 잠가 두었으면 까닭 한 줄(`ERROR 러너를 띄우지 못했다: RUNNER_STATE_DIR=… `)을 남기고 0 이 아닌 코드로 끝난다. **러너는 하나만 돈다** — 하루 수와 "동시에 하나(`busy`)"는 한 프로세스 안에서만 세므로, 같은 폴더로 둘을 띄우지 않게 막는다(다른 폴더로 둘을 띄우는 것은 막지 못한다 — 띄우는 쪽이 하나만 띄운다).
+
+## 띄우기
+
+```sh
+docker build -t runner-python:1 images/python    # 제출 코드의 이미지(먼저)
+cp .env.example .env                               # 값을 채운다 — BIND_ADDR · DOCKER_SOCKET_GID 포함
+mkdir -p data && sudo chown 10100 data && chmod 700 data   # 상태 폴더 — 러너(uid 10100)가 쓴다
+docker compose up -d --build
+```
+
+- **상태 폴더(`./data`)를 먼저 만들고 소유를 맞춘다**: 컨테이너의 `/var/lib/study-note-runner` 에 묶이는 `./data` 를 러너의 uid `10100` 소유로 둔다. 없으면 Docker 가 root 소유로 만들어 러너가 쓰지 못하고, 러너는 뜨지 않는다(`restart: unless-stopped` 로 되풀이해 죽는다 — `docker compose logs runner` 에 `RUNNER_STATE_DIR=…` 의 까닭 줄). 맨 실행 파일로 띄울 때도 같다 — 러너를 돌리는 사용자가 쓸 수 있는 폴더를 `RUNNER_STATE_DIR` 로 준다.
+- compose 의 `healthcheck`(busybox `wget -q`)는 `/health` 가 503(`degraded`)이면 실패로 끝나므로(실측: 503 → 종료 1 · 200 → 0) 컨테이너가 `unhealthy` 가 된다 — 엔진에 닿지 못하거나 이미지가 없는 러너를 정상으로 보이지 않는다. `unhealthy` 는 다시 띄우지 않는다(알리기만 한다).
+- compose 의 **`stop_grace_period: 90s`**: `docker compose stop`/`down` 은 SIGTERM 뒤 이 시간이 지나면 SIGKILL 한다. 러너는 SIGTERM 을 받으면 도는 실행의 컨테이너 · 볼륨 지우기를 84초까지 기다리므로(위 "한 실행의 차례"), 그보다 짧게 두면 지우기 도중에 죽어 컨테이너 · 볼륨이 남는다(다음에 뜬 러너의 정리가 7분 뒤 지운다). 지우기의 기한 · 횟수를 바꾸면 이 값도 함께 본다 — `go test ./cmd/...` 가 둘의 크기를 견준다. 도는 실행이 없으면 곧바로 내려간다.
+
+- 러너의 이미지(`Dockerfile`)는 비root(uid 10100)로 돈다. Docker 소켓은 보통 `root:docker` 0660 이므로, 소켓의 그룹 ID(`stat -c %g /var/run/docker.sock`)를 `.env` 의 `DOCKER_SOCKET_GID` 에 적어 compose 의 `group_add` 로 받는다. 그 그룹은 소켓을 쓰는 권한 = 호스트의 root 와 같다(아래 "받아들인 위험").
+- 러너의 컨테이너는 읽기 전용 루트 · `cap_drop: ALL` · `no-new-privileges` 이고, 쓰는 곳은 `./data`(하루 수)뿐이다.
+
+## 테스트
+
+```sh
+go vet ./... && go test ./internal/... ./cmd/... -count=1     # 단위(Docker 없이 — 판정의 표 · 경로 · 거절 · 출력의 끝 · tar · 자정을 넘는 last_hour · 상태 폴더의 잠금 · 하루 파일의 깨진 줄 · 내려가는 기한과 stop_grace_period)
+go test ./blackbox/... -count=1                     # 블랙박스(실제 Docker — 약 4분). 목록과 계약은 TESTING.md
+```
+
+## 운영에서 볼 것
+
+- **로그**: 표준 출력에 요청마다 접속 줄 하나(통신 규약 v1 §3.4 의 15칸 JSON — `service":"runner"` · `X-Request-Id` 를 받아 싣고 응답 머리글로 돌려준다). 표준 오류에 실행마다 한 줄(`<추적 ID>:runner:실행 status=… reason=… files=… tests=… duration=…` — 제출의 내용은 싣지 않는다)과 오류 줄.
+- **`ERROR … 지우지 못했다`** 와 `/health` 의 `leaked_containers` > 0: 엔진이 컨테이너 · 볼륨을 지우지 못했다. 1분마다의 정리가 7분 뒤 다시 지운다. 줄지 않으면 `docker ps -a --filter label=runner.owner=study-note-runner` 로 본다.
+- `/health` 가 **503 `degraded`**: `engine_reachable: false`(소켓 · 권한 · 엔진이 내려감 — `own_containers` 는 `null`) 또는 `image_present: false`(이미지가 없다) — 어느 쪽이든 모든 실행이 `runner_error`. 200 `ok` 는 둘 다 참일 때만이다.
+- `/health` 의 `own_containers`: 지금 엔진에 있는 자기 표지(`runner.owner=study-note-runner`)의 컨테이너 수 — 멈춘 것 · 다시 뜨기 전의 고아 포함. 도는 실행이 없는데(`running: 0`) 0 이 아니면 남은 것이 있다(7분 뒤 정리가 지운다).
+- `runner_error` 의 `reason`: `image_missing` · `engine_error`(엔진의 글이 `detail` 에) · `state_error`(`RUNNER_STATE_DIR` 을 쓰지 못함).
+- `/usage` 의 결과별 수에서 `timeout` · `memory_exceeded` · `runner_error` 가 느는지. `cancelled` 는 요청이 끊긴 실행이다.
+
+## 받아들인 위험
+
+러너는 Docker 소켓을 쥔다 — 러너가 뚫리면 호스트가 뚫린다. 지금의 방어: 부르는 쪽 제한(비밀값 · LAN 주소) · 입력의 상한 · 메모리 안전한 언어 · 외부 모듈 0 · 요청의 글이 엔진에 넘기는 값을 고르지 못함. 더 강한 길(따로 뜬 rootless Docker 데몬 · gVisor)은 서버 반영 때 정한다.
+
+## 일부러 단순하게 둔 곳
+
+- 하루 수는 실행을 시작할 때 센다(`start` 줄). 러너가 실행 중에 죽으면 그 실행의 `end` 줄이 없다(결과별 수의 합이 `total` 보다 작다).
+- 엔진의 상태를 바꾸는 호출의 자체 기한은 15초다. 엔진이 그보다 오래 붙잡으면 러너는 그 호출을 끊고 곧바로 쥔 이름으로 지우기를 부른다 — 그 뒤에 엔진이 만든 컨테이너와, 그 컨테이너를 만들며 엔진이 다시 만든 볼륨(러너가 마운트 설정에도 표지를 실어 표지가 붙는다 · tmpfs 가 아닌 엔진 기본의 볼륨)은 표지(`runner.owner` · `runner.created`)와 이름(`runner-`)으로 1분마다의 정리가 7분 뒤 지운다.
