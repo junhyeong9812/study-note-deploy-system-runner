@@ -176,10 +176,27 @@ func parseEvent(fields []string) (event, bool) {
 	return event{}, false
 }
 
+// append 는 줄 하나를 하루 파일 끝에 덧붙인다. 파일의 끝이 줄바꿈이 아니면(깨진 줄) 줄바꿈부터 써서
+// 새 줄이 깨진 줄에 이어 붙어 함께 버려지지 않게 한다 — 덜 세어지는 것은 깨진 줄뿐이다(명세 §18).
 func (counter *Counter) append(line string) error {
-	file, err := os.OpenFile(counter.filePath(counter.day), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	file, err := os.OpenFile(counter.filePath(counter.day), os.O_CREATE|os.O_APPEND|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
+	}
+	info, err := file.Stat()
+	if err != nil {
+		file.Close()
+		return err
+	}
+	if info.Size() > 0 {
+		lastByte := make([]byte, 1)
+		if _, err := file.ReadAt(lastByte, info.Size()-1); err != nil {
+			file.Close()
+			return err
+		}
+		if lastByte[0] != '\n' {
+			line = "\n" + line
+		}
 	}
 	if _, err := file.WriteString(line + "\n"); err != nil {
 		file.Close()

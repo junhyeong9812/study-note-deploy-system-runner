@@ -262,7 +262,9 @@ func (executor *Executor) containerConfiguration(volumeName string, labels map[s
 		"LogConfig":      map[string]any{"Type": "json-file", "Config": map[string]string{"max-size": containerLogMaxSize, "max-file": "1"}},
 		"Mounts": []map[string]any{{
 			"Type": "volume", "Source": volumeName, "Target": workDirectory,
-			"VolumeOptions": map[string]any{"NoCopy": true},
+			// 표지를 마운트에도 싣는다 — 러너가 끊고 볼륨을 지운 뒤에 엔진이 컨테이너를 만들면 엔진이 이 이름의 볼륨을 다시 만드는데,
+			// 그때도 표지가 붙어 1분마다의 정리가 고를 수 있다(명세 §18). 볼륨이 이미 있으면 엔진은 이 표지를 쓰지 않는다.
+			"VolumeOptions": map[string]any{"NoCopy": true, "Labels": labels},
 		}},
 	}
 	if executor.Runtime != "" {
@@ -322,8 +324,11 @@ func (executor *Executor) readResultFile(runContext context.Context, containerID
 }
 
 // changeEngine 은 엔진의 상태를 바꾸는 호출 하나를 요청의 취소와 무관한 맥락(자체 기한 engineChangeTimeout)에서 끝까지 부른다(명세 §17).
-// 단순화: 엔진이 engineChangeTimeout 안에 답하지 않으면 그 호출은 끊긴다 — 그 뒤에 엔진이 만든 컨테이너는 표지로 1분마다의 정리가,
-// 볼륨은 이름 · 표지로 그 정리가 지운다(7분 뒤). 엔진이 15초 넘게 붙잡히는 일이 잦아지면 기한을 다시 본다.
+// 단순화: 엔진이 engineChangeTimeout 안에 답하지 않으면 그 호출은 끊긴다 — 러너는 곧바로 쥔 이름으로 지우기를 부르지만
+// 그 뒤에 엔진이 만든 컨테이너와, 그 컨테이너를 만들며 엔진이 다시 만든 볼륨(마운트에 실은 표지가 붙는다)은 남는다.
+// 둘 다 표지(runner.owner · runner.created)와 이름(runner-)으로 1분마다의 정리가 7분 뒤 지운다.
+// 다시 만들어진 볼륨은 tmpfs 가 아닌 엔진 기본의 볼륨이다(그 컨테이너는 러너가 시작하지 않는다).
+// 엔진이 15초 넘게 붙잡히는 일이 잦아지면 기한을 다시 본다.
 func changeEngine(call func(ctx context.Context) error) error {
 	ctx, cancel := context.WithTimeout(context.Background(), engineChangeTimeout)
 	defer cancel()

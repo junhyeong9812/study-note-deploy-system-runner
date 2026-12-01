@@ -74,6 +74,37 @@ func TestOpen_하루_파일의_긴_줄과_읽지_못한_어제_파일은_WARN_�
 	})
 }
 
+// 명세 §18 "하루 파일의 끝이 줄바꿈 없이 깨져 있으면 다음에 쓰는 줄이 이어 붙어 함께 버려진다":
+// 끝이 줄바꿈 없는 `start 17` 인 파일에 실행 하나를 덧붙이고 다시 읽으면 새 줄이 세어진다(깨진 끝의 `start 17` 도 줄로 읽힌다).
+func TestStart_하루_파일의_끝이_줄바꿈이_아니어도_덧붙인_줄은_세어진다(t *testing.T) {
+	c := &clock{moment: time.Now()}
+	directory := t.TempDir()
+	path := filepath.Join(directory, "usage-"+c.moment.Format("2006-01-02")+".log")
+	if err := os.WriteFile(path, []byte("start 17"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	counter, err := Open(directory, 0, c.now, discardLogger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := counter.Start(); err != nil {
+		t.Fatal(err)
+	}
+	counter.lockFile.Close() // 같은 폴더를 다시 연다
+	reopened, err := Open(directory, 0, c.now, discardLogger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := reopened.readEvents(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 2 || !events[1].started || events[1].at.Unix() != c.moment.Unix() {
+		content, _ := os.ReadFile(path)
+		t.Fatalf("다시 읽은 줄 = %+v, want start 17 · start %d\n파일:\n%q", events, c.moment.Unix(), content)
+	}
+}
+
 // clock 은 테스트가 옮기는 시계.
 type clock struct{ moment time.Time }
 
