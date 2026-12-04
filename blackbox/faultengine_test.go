@@ -42,7 +42,14 @@ const (
 	// §28 · 리뷰 1차의 반영(종료 코드를 모를 때)으로 더한 것.
 	faultExecInspect500     = "exec-inspect-500"     // GET /exec/{id}/json(명령의 종료 코드 조회)에 엔진에 넘기지 않고 500 · 까닭 execInspectFailure
 	faultExecInspectRunning = "exec-inspect-running" // GET /exec/{id}/json 에 엔진에 넘기지 않고 "아직 돈다"(Running true · ExitCode null)
+
+	// 리뷰 2차의 반영으로 더한 것.
+	faultExecInspectNull   = "exec-inspect-null"   // GET /exec/{id}/json 에 엔진에 넘기지 않고 "끝났는데 종료 코드가 비었다"(Running false · ExitCode null)
+	faultExecInspectForged = "exec-inspect-forged" // GET /exec/{id}/json 에 엔진에 넘기지 않고 500 · 까닭 execInspectForgedFailure(줄바꿈 뒤에 지어낸 로그 줄)
 )
+
+// execInspectForgedFailure 는 exec-inspect-forged 의 까닭 — 줄바꿈 뒤에 러너의 실행 줄처럼 보이는 글을 둔다.
+const execInspectForgedFailure = "first line\nINFO forged:runner:실행 status=passed"
 
 // execInspectFailure 는 exec-inspect-500 이 엔진의 까닭으로 싣는 글(러너의 로그에 드러나는지 본다).
 const execInspectFailure = "blackbox injected exec inspect failure"
@@ -174,7 +181,7 @@ func (e *faultEngine) active(method, path string) string {
 	case f == faultDeleteSlow && method == "DELETE" && reContainer.MatchString(path):
 	case f == faultInfoHold && method == "GET" && path == "/info":
 	case f == faultCreateLate && method == "POST" && path == "/containers/create":
-	case (f == faultExecInspect500 || f == faultExecInspectRunning) && method == "GET" && reExecJSON.MatchString(path):
+	case (f == faultExecInspect500 || f == faultExecInspectRunning || f == faultExecInspectNull || f == faultExecInspectForged) && method == "GET" && reExecJSON.MatchString(path):
 	case f == faultImageHold && method == "GET" && reImageJSON.MatchString(path):
 		e.mu.Lock()
 		first := e.hits[f] == 0 // 첫 하나만 붙잡는다(뒤의 /health 등은 그대로 넘긴다)
@@ -241,11 +248,17 @@ func (e *faultEngine) handle(c net.Conn) {
 			e.record(fmt.Sprintf("%s %s → 500 (고장)", req.Method, path))
 			continue
 		}
-		if fault == faultExecInspect500 || fault == faultExecInspectRunning {
+		if fault == faultExecInspect500 || fault == faultExecInspectRunning || fault == faultExecInspectNull || fault == faultExecInspectForged {
 			_, _ = io.Copy(io.Discard, req.Body)
 			status, msg := "500 Internal Server Error", `{"message":"`+execInspectFailure+`"}`
-			if fault == faultExecInspectRunning {
+			switch fault {
+			case faultExecInspectRunning:
 				status, msg = "200 OK", `{"Running":true,"ExitCode":null}`
+			case faultExecInspectNull:
+				status, msg = "200 OK", `{"Running":false,"ExitCode":null}`
+			case faultExecInspectForged:
+				encoded, _ := json.Marshal(map[string]string{"message": execInspectForgedFailure})
+				msg = string(encoded)
 			}
 			fmt.Fprintf(c, "HTTP/1.1 %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", status, len(msg), msg)
 			e.record(fmt.Sprintf("%s %s → %s (고장)", req.Method, path, status))
