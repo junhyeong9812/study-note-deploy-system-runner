@@ -1,9 +1,10 @@
 // Package execution 은 검사를 통과한 제출을 새 컨테이너에서 돌리고 판정한다(명세 §14 "실행" · "끝내기" · §15).
 //
 // 차례: 볼륨(tmpfs) 만들기 → 컨테이너를 대기 상태로 띄움 → 엔진의 archive API 로 /work 에 파일을 넣음 →
-// exec 로 고정 명령(pytest) → 결과 파일을 archive API 로 꺼냄 → 판정 → 컨테이너와 볼륨을 지움(어떤 끝에서도).
+// exec 로 언어의 고정 명령 → 결과 파일(과 빌드 실패의 표식)을 archive API 로 꺼냄 → 판정 → 컨테이너와 볼륨을 지움(어떤 끝에서도).
 // tmpfs 마운트(--tmpfs)에는 archive API 로 넣을 수 없어서(실측 — TESTING.md) tmpfs 를 쓰는 볼륨을 쓴다.
-// 컨테이너의 설정은 모두 이 파일의 상수에서 온다 — 요청의 글이 이미지 · 명령 · 마운트 · 런타임 · 상한을 고르지 못한다.
+// 컨테이너의 설정은 이 파일의 상수 · 언어 설정(internal/language) · 러너의 설정(언어마다의 이미지)에서 온다 —
+// 요청의 글은 language 로 그 덩어리를 고를 뿐 이미지 · 명령 · 마운트 · 런타임 · 상한을 고르지 못한다. 격리는 언어와 상관없이 하나다.
 package execution
 
 import (
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"runner/internal/engine"
+	"runner/internal/language"
 	"runner/internal/submission"
 	"runner/internal/verdict"
 )
@@ -42,31 +44,6 @@ const (
 	engineChangeTimeout  = 15 * time.Second // 엔진의 상태를 바꾸는 호출 하나의 기한(요청의 취소와 무관 — 명세 §17)
 )
 
-// pytestCommand 는 고정 명령(명세 §14). 실행 폴더를 모듈 경로 앞에 두지 않고(-P) 러너의 고정 설정(-c)으로 돈다.
-// --rootdir 를 실행 폴더로 고정해 테스트 이름이 실행 폴더 기준(`test_one::test_ok`)이 되게 한다.
-var pytestCommand = []string{
-	"python", "-P", "-m", "pytest",
-	"-c", "/etc/runner/pytest.ini", "--rootdir=" + sourceDirectory,
-	"-p", "no:cacheprovider",
-	"--junitxml=" + resultFilePath,
-	"-q",
-}
-
-// containerEnvironment 는 컨테이너에 넘기는 환경 변수의 전부(호스트의 것을 넘기지 않는다).
-var containerEnvironment = []string{
-	"PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin",
-	"LANG=C.UTF-8",
-	"PYTHONDONTWRITEBYTECODE=1",
-	"PYTHONUNBUFFERED=1",
-	"HOME=" + scratchDirectory,
-	"TMPDIR=" + scratchDirectory,
-}
-
-// Notice 는 응답의 설명 — "통과"가 보장하는 범위(명세 §15).
-const Notice = "통과는 결과 파일(JUnit XML)의 테스트 이름이 기대 목록과 정확히 같고 전부 통과일 때만이다. " +
-	"러너는 정직한 풀이와 실수를 가르고, 파일로 테스트 도구를 가리는 길과 실행 중에 테스트 파일을 고치는 길을 막는다. " +
-	"테스트와 풀이가 한 프로세스에서 도는 한, 같은 프로세스 안에서 일부러 결과를 지어내는 코드(pytest 내부 바꾸기 · 결과 파일을 직접 쓰기 · sys.modules 바꾸기)는 막지 못한다."
-
 // ErrShuttingDown 은 러너가 내려가는 중(SIGTERM)이라 실행을 끊은 까닭 — 요청 맥락의 뿌리를 이 까닭으로 끊는다(cmd/runner).
 // 클라이언트가 끊은 것(까닭 context.Canceled)과 가르는 것은 interrupted 한 곳뿐이다.
 var ErrShuttingDown = errors.New("러너가 내려가는 중이다")
@@ -83,22 +60,22 @@ type Result struct {
 	Output          string
 	OutputTruncated bool
 	Duration        time.Duration
-	ExitCode        int  // pytest 의 종료 코드(판정에 쓰지 않는다 — 로그에만). 모르면 -1
+	ExitCode        int  // 고정 명령의 종료 코드(종료 코드를 보는 언어만 passed 를 낮추는 데 쓴다 — 그 밖은 로그에만). 모르면 -1
 	Cancelled       bool // 클라이언트가 요청을 끊어 멈췄다(응답을 받을 쪽이 없다)
 }
 
 // Executor 는 컨테이너 하나로 제출 하나를 돌린다.
 type Executor struct {
 	Engine  *engine.Client
-	Image   string
-	Runtime string // 비면 엔진의 기본
+	Images  map[string]string // 켠 언어 → 이미지(configuration.Images — 여기 없는 언어는 받지 않는다)
+	Runtime string            // 비면 엔진의 기본
 	Cleaner *Cleaner
 	Now     func() time.Time
 }
 
-// ImagePresent 는 실행할 이미지가 엔진에 있는가.
-func (executor *Executor) ImagePresent(ctx context.Context) (bool, error) {
-	return executor.Engine.ImagePresent(ctx, executor.Image)
+// ImagePresent 는 언어 languageName 의 이미지가 엔진에 있는가.
+func (executor *Executor) ImagePresent(ctx context.Context, languageName string) (bool, error) {
+	return executor.Engine.ImagePresent(ctx, executor.Images[languageName])
 }
 
 func randomSuffix() string {
@@ -112,6 +89,7 @@ func (executor *Executor) Run(requestContext context.Context, parsed *submission
 	startedAt := executor.Now()
 	defer func() { result.Duration = executor.Now().Sub(startedAt) }()
 	result.ExitCode = -1
+	settings, _ := language.Lookup(parsed.Language) // Parse 가 아는 이름만 받았다
 
 	suffix := randomSuffix()
 	containerName := namePrefix + "run-" + suffix
@@ -161,7 +139,7 @@ func (executor *Executor) Run(requestContext context.Context, parsed *submission
 	}
 	requestedContainerName = containerName
 	if err := changeEngine(func(ctx context.Context) (err error) {
-		containerID, err = executor.Engine.CreateContainer(ctx, containerName, executor.containerConfiguration(volumeName, labels))
+		containerID, err = executor.Engine.CreateContainer(ctx, containerName, executor.containerConfiguration(volumeName, labels, executor.Images[parsed.Language], settings.Environment))
 		return err
 	}); err != nil {
 		return fail("컨테이너 만들기", err)
@@ -192,8 +170,8 @@ func (executor *Executor) Run(requestContext context.Context, parsed *submission
 		return stoppedResult
 	}
 	execID, err := executor.Engine.CreateExec(runContext, containerID, engine.ExecOptions{
-		Command: pytestCommand, User: fmt.Sprintf("%d:%d", submissionUserID, submissionGroupID),
-		WorkingDir: sourceDirectory, Environment: containerEnvironment,
+		Command: settings.Command, User: fmt.Sprintf("%d:%d", submissionUserID, submissionGroupID),
+		WorkingDir: sourceDirectory, Environment: settings.Environment,
 	})
 	if err != nil {
 		return fail("명령 만들기", err)
@@ -215,9 +193,20 @@ func (executor *Executor) Run(requestContext context.Context, parsed *submission
 	if err != nil {
 		return fail("컨테이너 조회", err)
 	}
-	ending := verdict.Ending{OOMKilled: state.OOMKilled, ExitCode: result.ExitCode}
+	ending := verdict.Ending{OOMKilled: state.OOMKilled, ExitCode: result.ExitCode, ExitCodeLowers: settings.ExitCodeLowers}
 	if !ending.OOMKilled { // 메모리 초과면 파일을 꺼내지 않는다 — 판정이 정해져 있다
-		document, readable, err := executor.readFile(runContext, containerID, resultFilePath)
+		if settings.BuildFailedMarker != "" {
+			// 표식은 이미지의 고정 명령이 빌드 단계가 실패했을 때만 남긴다 — 출력의 글로 짐작하지 않는다(명세 §27).
+			_, marked, err := executor.readFile(runContext, containerID, settings.BuildFailedMarker)
+			if err == nil && !marked && runContext.Err() != nil {
+				err = runContext.Err()
+			}
+			if err != nil {
+				return fail("빌드 실패의 표식 꺼내기", err)
+			}
+			ending.BuildFailed = marked
+		}
+		document, readable, err := executor.readFile(runContext, containerID, settings.ResultPath)
 		if err == nil && !readable && runContext.Err() != nil {
 			err = runContext.Err() // 기한 · 끊김에 꺼내기가 잘렸다 — 결과 파일의 탓(no_result)이 아니다
 		}
@@ -232,13 +221,13 @@ func (executor *Executor) Run(requestContext context.Context, parsed *submission
 	if parsed.Mode == submission.ModeJudge {
 		expected = parsed.ExpectedTests
 	}
-	result.Status, result.Reason, result.Tests = verdict.Conclude(ending, verdict.ParseJUnit, expected)
+	result.Status, result.Reason, result.Tests = verdict.Conclude(ending, settings.ReadResult, expected)
 	return result
 }
 
-// containerConfiguration 은 컨테이너의 설정 — 모두 상수와 러너의 설정에서 온다.
-// 주 프로세스는 기다리기만 한다(sleep). pytest 는 파일을 넣은 뒤 exec 로 돈다.
-func (executor *Executor) containerConfiguration(volumeName string, labels map[string]string) map[string]any {
+// containerConfiguration 은 컨테이너의 설정 — 모두 상수 · 언어 설정 · 러너의 설정에서 온다.
+// 주 프로세스는 기다리기만 한다(sleep). 고정 명령은 파일을 넣은 뒤 exec 로 돈다.
+func (executor *Executor) containerConfiguration(volumeName string, labels map[string]string, image string, environment []string) map[string]any {
 	hostConfiguration := map[string]any{
 		"NetworkMode":    "none",
 		"ReadonlyRootfs": true,
@@ -262,11 +251,11 @@ func (executor *Executor) containerConfiguration(volumeName string, labels map[s
 		hostConfiguration["Runtime"] = executor.Runtime
 	}
 	return map[string]any{
-		"Image":           executor.Image,
+		"Image":           image,
 		"Entrypoint":      []string{"sleep"},
 		"Cmd":             []string{"infinity"},
 		"User":            fmt.Sprintf("%d:%d", submissionUserID, submissionGroupID),
-		"Env":             containerEnvironment,
+		"Env":             environment,
 		"Labels":          labels,
 		"NetworkDisabled": true,
 		"AttachStdin":     false,

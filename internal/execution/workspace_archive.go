@@ -7,15 +7,14 @@ import (
 	"strings"
 	"time"
 
+	"runner/internal/language"
 	"runner/internal/submission"
 )
 
-// 컨테이너 안의 자리(명세 §15 "파일의 자리와 소유").
+// 컨테이너 안의 자리(명세 §15 "파일의 자리와 소유" — 자리의 값은 언어 설정과 함께 internal/language 에 있다).
 const (
-	workDirectory    = "/work"
-	sourceDirectory  = "/work/src" // 제출물 위에 테스트를 덮은 것 — root 소유 · 파일 0444 · 폴더 0555
-	scratchDirectory = "/work/tmp" // uid 10001 이 쓰는 곳 — TMPDIR · HOME · 결과 파일
-	resultFilePath   = "/work/tmp/result.xml"
+	workDirectory   = "/work"
+	sourceDirectory = language.SourceDirectory // 제출물 위에 테스트를 덮은 것 — root 소유 · 파일 0444 · 폴더 0555
 
 	submissionUserID  = 10001
 	submissionGroupID = 10001

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"runner/internal/execution"
+	"runner/internal/language"
 	"runner/internal/submission"
 	"runner/internal/usage"
 	"runner/internal/verdict"
@@ -111,6 +112,11 @@ func (server *Server) handleRuns(writer http.ResponseWriter, request *http.Reque
 		writeJSON(writer, http.StatusUnprocessableEntity, map[string]string{"status": "invalid_input", "reason": string(invalid.Reason), "detail": invalid.Detail})
 		return
 	}
+	// 켠 언어(RUNNER_LANGUAGES)만 받는다 — Parse 는 러너가 아는 이름인지만 봤다(명세 §26).
+	if _, enabled := server.Executor.Images[parsed.Language]; !enabled {
+		writeJSON(writer, http.StatusUnprocessableEntity, map[string]string{"status": "invalid_input", "reason": string(submission.ReasonBadLanguage), "detail": "language " + parsed.Language + " 는 이 러너에서 켜지 않았다(RUNNER_LANGUAGES)"})
+		return
+	}
 	if rejected := parsed.RejectedPaths(); len(rejected) > 0 {
 		writeJSON(writer, http.StatusUnprocessableEntity, map[string]any{"status": "rejected", "rejected_paths": rejected})
 		return
@@ -127,6 +133,7 @@ func (server *Server) handleRuns(writer http.ResponseWriter, request *http.Reque
 func (server *Server) execute(writer http.ResponseWriter, request *http.Request, parsed *submission.Submission) {
 	requestID := requestIDOf(request)
 	runtime := server.Runtime(request.Context())
+	settings, _ := language.Lookup(parsed.Language)
 	respond := func(status int, result execution.Result) {
 		tests := result.Tests
 		if tests == nil {
@@ -135,14 +142,14 @@ func (server *Server) execute(writer http.ResponseWriter, request *http.Request,
 		writeJSON(writer, status, runResponse{
 			Status: result.Status, Reason: result.Reason, Detail: result.Detail, Tests: tests,
 			Output: result.Output, OutputTruncated: result.OutputTruncated, DurationSeconds: result.Duration.Seconds(),
-			OverwrittenPaths: parsed.OverwrittenPaths(), Runtime: runtime, Notice: execution.Notice,
+			OverwrittenPaths: parsed.OverwrittenPaths(), Runtime: runtime, Notice: settings.Notice,
 		})
 	}
 
 	// 끝의 차례(TESTING.md "판정"): 하루 상한(429) → 러너의 오류(503). 바쁨은 부르는 쪽이 먼저 봤다.
 	reached, err := server.Usage.LimitReached()
 	if err != nil {
-		server.Logger.Printf("ERROR %s:runner:실행 status=runner_error reason=state_error %v", requestID, err)
+		server.Logger.Printf("ERROR %s:runner:실행 status=runner_error reason=state_error language=%s %v", requestID, parsed.Language, err)
 		respond(http.StatusServiceUnavailable, execution.Result{Status: verdict.StatusRunnerError, Reason: "state_error", Detail: "하루 수를 읽지 못했다"})
 		return
 	}
@@ -150,19 +157,20 @@ func (server *Server) execute(writer http.ResponseWriter, request *http.Request,
 		writeJSON(writer, http.StatusTooManyRequests, map[string]string{"status": "limit_reached"})
 		return
 	}
-	present, err := server.Executor.ImagePresent(request.Context())
+	// 요청한 언어의 이미지만 본다 — 다른 언어의 이미지가 없어도 이 언어는 돈다(명세 §27).
+	present, err := server.Executor.ImagePresent(request.Context(), parsed.Language)
 	// 이미지 · 런타임을 묻는 사이에 끊겼으면 엔진의 오류가 아니라 끊긴 까닭으로 끝낸다(명세 §17 — 가르는 곳은 execution.Interrupted 하나).
 	if interruptedResult, isInterrupted := execution.Interrupted(request.Context()); isInterrupted {
 		server.finish(requestID, parsed, interruptedResult, respond)
 		return
 	}
 	if err != nil || !present {
-		detail := "이미지 " + server.Executor.Image + " 가 엔진에 없다(받아 오지 않는다)"
+		detail := "이미지 " + server.Executor.Images[parsed.Language] + " 가 엔진에 없다(받아 오지 않는다)"
 		reason := "image_missing"
 		if err != nil {
 			detail, reason = "이미지 조회: "+err.Error(), "engine_error"
 		}
-		server.Logger.Printf("ERROR %s:runner:실행 status=runner_error reason=%s %s", requestID, reason, detail)
+		server.Logger.Printf("ERROR %s:runner:실행 status=runner_error reason=%s language=%s %s", requestID, reason, parsed.Language, detail)
 		respond(http.StatusServiceUnavailable, execution.Result{Status: verdict.StatusRunnerError, Reason: reason, Detail: detail})
 		return
 	}
@@ -171,7 +179,7 @@ func (server *Server) execute(writer http.ResponseWriter, request *http.Request,
 			writeJSON(writer, http.StatusTooManyRequests, map[string]string{"status": "limit_reached"})
 			return
 		}
-		server.Logger.Printf("ERROR %s:runner:실행 status=runner_error reason=state_error %v", requestID, err)
+		server.Logger.Printf("ERROR %s:runner:실행 status=runner_error reason=state_error language=%s %v", requestID, parsed.Language, err)
 		respond(http.StatusServiceUnavailable, execution.Result{Status: verdict.StatusRunnerError, Reason: "state_error", Detail: "하루 수를 기록하지 못했다"})
 		return
 	}
@@ -194,8 +202,8 @@ func (server *Server) finish(requestID string, parsed *submission.Submission, re
 	if result.Status == verdict.StatusRunnerError && !result.Cancelled {
 		level = "ERROR"
 	}
-	server.Logger.Printf("%s %s:runner:실행 status=%s reason=%s mode=%s files=%d tests=%d results=%d exit_code=%d duration=%.3fs output_bytes_truncated=%t detail=%q",
-		level, requestID, statusWord, result.Reason, parsed.Mode, len(parsed.Files), len(parsed.Tests), len(result.Tests),
+	server.Logger.Printf("%s %s:runner:실행 status=%s reason=%s language=%s mode=%s files=%d tests=%d results=%d exit_code=%d duration=%.3fs output_bytes_truncated=%t detail=%q",
+		level, requestID, statusWord, result.Reason, parsed.Language, parsed.Mode, len(parsed.Files), len(parsed.Tests), len(result.Tests),
 		result.ExitCode, result.Duration.Seconds(), result.OutputTruncated, result.Detail)
 	if result.Cancelled {
 		return // 받을 쪽이 없다
@@ -210,9 +218,17 @@ func (server *Server) finish(requestID string, parsed *submission.Submission, re
 func (server *Server) handleHealth(writer http.ResponseWriter, request *http.Request) {
 	ctx, cancel := context.WithTimeout(request.Context(), 5*time.Second)
 	defer cancel()
-	present, imageErr := server.Executor.ImagePresent(ctx)
-	if imageErr != nil {
-		server.Logger.Printf("WARN %s:runner:헬스: 이미지 조회 실패: %v", requestIDOf(request), imageErr)
+	// 켠 언어마다 이미지가 있는가(명세 §27) — image_present 는 그 모두가 있을 때만 참.
+	images := make(map[string]bool, len(server.Executor.Images))
+	present, imageErr := true, error(nil)
+	for name := range server.Executor.Images {
+		found, err := server.Executor.ImagePresent(ctx, name)
+		if err != nil {
+			server.Logger.Printf("WARN %s:runner:헬스: 언어 %s 의 이미지 조회 실패: %v", requestIDOf(request), name, err)
+			imageErr = err
+		}
+		images[name] = found
+		present = present && found
 	}
 	var ownContainers any // 엔진에 닿지 못하면 null(모른다)
 	count, listErr := server.Cleaner.OwnContainers(ctx)
@@ -221,7 +237,7 @@ func (server *Server) handleHealth(writer http.ResponseWriter, request *http.Req
 	} else {
 		ownContainers = count
 	}
-	// 거짓 정상을 말하지 않는다(명세 §16): 엔진에 닿지 못하거나 이미지가 없으면 503 degraded.
+	// 거짓 정상을 말하지 않는다(명세 §16 · §27): 엔진에 닿지 못하거나 켠 언어의 이미지가 하나라도 없으면 503 degraded.
 	engineReachable := imageErr == nil && listErr == nil
 	status, httpStatus := "ok", http.StatusOK
 	if !engineReachable || !present {
@@ -233,6 +249,7 @@ func (server *Server) handleHealth(writer http.ResponseWriter, request *http.Req
 		"runtime":           server.Runtime(ctx),
 		"engine_reachable":  engineReachable,
 		"image_present":     present,
+		"images":            images,
 		"leaked_containers": server.Cleaner.LeakedContainers(),
 		"own_containers":    ownContainers,
 	})
