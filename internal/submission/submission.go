@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"runner/internal/language"
 )
 
 // 입력의 상한(명세 §14 — "까지"는 포함).
@@ -22,7 +24,6 @@ const (
 	MinTimeLimitSeconds = 1
 	MaxTimeLimitSeconds = 300
 	MaxExpectedTests    = 2000
-	LanguagePython      = "python"
 	ModeBaseline        = "baseline"
 	ModeJudge           = "judge"
 )
@@ -104,8 +105,10 @@ func Parse(body []byte) (*Submission, *InvalidInput) {
 	if !decodeString(fields["mode"], &parsed.Mode) || (parsed.Mode != ModeBaseline && parsed.Mode != ModeJudge) {
 		return nil, invalidf(ReasonBadMode, "mode 는 baseline 또는 judge")
 	}
-	if !decodeString(fields["language"], &parsed.Language) || parsed.Language != LanguagePython {
-		return nil, invalidf(ReasonBadLanguage, "language 는 python 만")
+	// 러너가 아는 이름인지만 본다 — 켰는지(RUNNER_LANGUAGES)는 HTTP 쪽이 본다.
+	decoded := decodeString(fields["language"], &parsed.Language)
+	if _, known := language.Lookup(parsed.Language); !decoded || !known {
+		return nil, invalidf(ReasonBadLanguage, "language 는 %s 가운데 하나", strings.Join(language.Names(), " · "))
 	}
 	timeLimit, ok := decodeInteger(fields["time_limit_seconds"])
 	if !ok || timeLimit < MinTimeLimitSeconds || timeLimit > MaxTimeLimitSeconds {

@@ -52,7 +52,7 @@ func run(logger *log.Logger) error {
 		RunSecret:      settings.RunSecret,
 		SettingsSecret: settings.SettingsSecret,
 		Runtime:        runtimeName(client, settings.ContainerRuntime, logger),
-		Executor:       &execution.Executor{Engine: client, Image: settings.ImagePython, Runtime: settings.ContainerRuntime, Cleaner: cleaner, Now: time.Now},
+		Executor:       &execution.Executor{Engine: client, Images: settings.Images(), Runtime: settings.ContainerRuntime, Cleaner: cleaner, Now: time.Now},
 		Cleaner:        cleaner,
 		Usage:          counter,
 		Logger:         logger,
@@ -72,7 +72,7 @@ func run(logger *log.Logger) error {
 	}
 	served := make(chan error, 1)
 	go func() { served <- httpServer.ListenAndServe() }()
-	logger.Printf("INFO 러너가 뜬다 addr=%s image=%s runtime=%q daily_limit=%d", settings.Address, settings.ImagePython, settings.ContainerRuntime, settings.DailyLimit)
+	logger.Printf("INFO 러너가 뜬다 addr=%s images=%v runtime=%q daily_limit=%d", settings.Address, settings.Images(), settings.ContainerRuntime, settings.DailyLimit)
 
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT)

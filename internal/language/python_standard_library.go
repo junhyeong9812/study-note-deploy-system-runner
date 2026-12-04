@@ -1,4 +1,4 @@
-package submission
+package language
 
 // pythonStandardLibraryNames 는 Python 3.12 의 sys.stdlib_module_names(이미지 runner-python 에서 뽑음 — 301개).
 // 제출의 최상위 이름이 여기에 들면 표준 라이브러리를 가리므로 거절한다(명세 §14).

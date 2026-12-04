@@ -1,0 +1,39 @@
+#!/bin/sh
+# 고정 명령 — 러너가 exec 로 부른다(인자: javascript | typescript · 실행 폴더 /work/src · uid 10001 · 네트워크 없음).
+# typescript: 타입 검사(tsc — 코드를 돌리지 않는다)가 0 이 아닌 코드로 끝나면 단계 표식을 남기고 테스트로 가지 않는다(명세 §27).
+#   표식의 자리는 러너의 언어 설정(internal/language/node.go 의 nodeBuildFailedMarker)과 같다. 컴파일러의 메모리에 따로 상한을 두지 않는다 —
+#   빌드 도중의 메모리 초과는 컨테이너의 상한이 잡아 memory_exceeded 가 된다(명세 §28).
+# 테스트: node --test 가 실행 폴더에서 기본 무늬의 테스트 파일을 줍고, 사람이 읽는 결과는 표준 출력에 · JUnit 은 결과 파일에 쓴다.
+#   파일을 하나씩 돌린다(--test-concurrency=1) — 기본은 호스트의 CPU 수만큼 node 를 함께 띄워 메모리 상한(512MiB)을 넘길 수 있다.
+#   단순화: 테스트 파일마다 node 를 새로 띄우므로(파일 하나에 0.1~0.3초) 파일이 수십 개인 문제는 그만큼 길어진다 —
+#   time_limit_seconds 에 걸리는 문제가 생기면 동시 수를 메모리를 재며 늘린다.
+# 단순화: 타입 검사는 이미지의 고정 tsconfig 하나로 한다 — 문제(tests/)에 tsconfig.json 이 있어도 읽지 않는다.
+#   문제가 다른 컴파일 옵션을 필요로 하면 문제의 tsconfig 를 고정 설정과 어떻게 합칠지 정한다.
+set -u
+result=/work/tmp/result.xml
+marker=/work/tmp/build-failed
+
+case "${1:-}" in
+javascript) ;;
+typescript)
+	/opt/runner-typescript/node_modules/.bin/tsc -p /etc/runner/tsconfig.json
+	status=$?
+	if [ "$status" -ne 0 ]; then
+		echo "runner: 타입 검사(tsc)가 종료 코드 $status 로 끝났다 — 테스트를 돌리지 않는다"
+		echo "$status" > "$marker"
+		exit "$status"
+	fi
+	;;
+*)
+	echo "runner: 모르는 단계 '${1:-}'" >&2
+	exit 2
+	;;
+esac
+
+node --test --test-concurrency=1 \
+	--test-reporter=spec --test-reporter-destination=stdout \
+	--test-reporter=junit --test-reporter-destination="$result"
+status=$?
+# 표식은 빌드 단계만 남긴다 — 테스트 단계의 코드가 같은 자리에 쓴 것은 지운다.
+rm -f "$marker"
+exit "$status"

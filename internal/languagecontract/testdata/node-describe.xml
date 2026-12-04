@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+	<testsuite name="clamp" time="0.007966" disabled="0" errors="0" tests="3" failures="0" skipped="0" timestamp="2026-12-04T09:40:16.668Z" hostname="645aa79ce70a">
+		<testcase name="inside" time="0.002611" classname="clamp" file="/work/src/mathutil.test.mjs"/>
+		<testcase name="low" time="0.000465" classname="clamp" file="/work/src/mathutil.test.mjs"/>
+		<testcase name="high" time="0.000393" classname="clamp" file="/work/src/mathutil.test.mjs"/>
+	</testsuite>
+	<testsuite name="sumOfEvens" time="0.002930" disabled="0" errors="0" tests="3" failures="0" skipped="0" timestamp="2026-12-04T09:40:16.677Z" hostname="645aa79ce70a">
+		<testcase name="empty" time="0.000762" classname="sumOfEvens" file="/work/src/mathutil.test.mjs"/>
+		<testcase name="mixed" time="0.000535" classname="sumOfEvens" file="/work/src/mathutil.test.mjs"/>
+		<testcase name="negative" time="0.000520" classname="sumOfEvens" file="/work/src/mathutil.test.mjs"/>
+	</testsuite>
+	<!-- tests 6 -->
+	<!-- suites 2 -->
+	<!-- pass 6 -->
+	<!-- fail 0 -->
+	<!-- cancelled 0 -->
+	<!-- skipped 0 -->
+	<!-- todo 0 -->
+	<!-- duration_ms 297.462124 -->
+</testsuites>
