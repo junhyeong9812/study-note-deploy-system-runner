@@ -55,6 +55,10 @@ func TestLoad_RUNNER_LANGUAGES의_언어를_켜고_RUNNER_IMAGE_NODE를_읽는�
 	if loaded.ImageNode != "runner-node:7" {
 		t.Fatalf("ImageNode = %q, want runner-node:7", loaded.ImageNode)
 	}
+	spaced := load(t, map[string]string{"RUNNER_LANGUAGES": " python , javascript "})
+	if got := sortedLanguages(spaced); got != "javascript,python" {
+		t.Fatalf("Languages = %q, want javascript,python (조각의 앞뒤 공백은 뗀다 — §28)", got)
+	}
 	only := load(t, map[string]string{"RUNNER_LANGUAGES": "javascript"})
 	if got := sortedLanguages(only); got != "javascript" {
 		t.Fatalf("Languages = %q, want javascript (python 을 켜지 않을 수도 있다)", got)

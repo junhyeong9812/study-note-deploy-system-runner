@@ -11,7 +11,8 @@ import (
 //
 // 정한 것(TESTING.md "언어를 더하는 틀"):
 //   - RUNNER_LANGUAGES 는 쉼표 목록. 설정하지 않거나 빈 글이면 python 하나(지금과 같다 — 다른 설정의 "비면 기본"과 같은 꼴).
-//   - 이름은 python · javascript · typescript(요청의 language 와 같은 낱말 · 대소문자 그대로). 빈 조각 · 겹침 · 모르는 이름은 틀림.
+//   - 이름은 python · javascript · typescript(요청의 language 와 같은 낱말 · 대소문자 그대로). 조각의 앞뒤 공백은 뗀다(§28).
+//     뗀 뒤의 빈 조각 · 겹침 · 모르는 이름은 틀림.
 //   - 이미지의 설정은 언어의 이미지마다 하나: RUNNER_IMAGE_PYTHON(기본 runner-python:1) · RUNNER_IMAGE_NODE(javascript · typescript 가 함께 쓴다 ·
 //     기본 runner-node:1). 켠 언어의 이미지 설정에 공백(빈칸 · 탭 · 줄바꿈)이 들면 틀림(Docker 의 이미지 이름이 될 수 없다 —
 //     .env 의 줄 끝 주석이 값에 섞이는 실수). 켜지 않은 언어의 이미지 설정은 보지 않는다.
@@ -40,6 +41,8 @@ func TestLoad_RUNNER_LANGUAGES가_틀리면_그_이름을_담은_오류(t *testi
 		",python",                          // 빈 조각
 		"python,,javascript",               // 빈 조각
 		",",                                // 빈 조각만
+		"python, ,javascript",              // 공백만 든 조각(떼면 빈 조각)
+		"python, python",                   // 떼면 겹침
 	} {
 		t.Run(languages, func(t *testing.T) {
 			_, err := Load(lookupOf(required(map[string]string{"RUNNER_LANGUAGES": languages, "RUNNER_IMAGE_NODE": "runner-node:1"})))
@@ -54,7 +57,7 @@ func TestLoad_RUNNER_LANGUAGES가_틀리면_그_이름을_담은_오류(t *testi
 }
 
 func TestLoad_RUNNER_LANGUAGES의_맞는_값은_받는다(t *testing.T) {
-	for _, languages := range []string{"", "python", "javascript", "typescript", "python,javascript,typescript", "typescript,python"} {
+	for _, languages := range []string{"", "python", "javascript", "typescript", "python,javascript,typescript", "typescript,python", " python , javascript ", "python,\ttypescript"} {
 		t.Run(languages, func(t *testing.T) {
 			if _, err := Load(lookupOf(required(map[string]string{"RUNNER_LANGUAGES": languages}))); err != nil {
 				t.Fatalf("RUNNER_LANGUAGES=%q: %v, want 받음", languages, err)

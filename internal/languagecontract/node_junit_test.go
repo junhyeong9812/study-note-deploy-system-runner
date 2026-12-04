@@ -1,4 +1,4 @@
-// 구현 전에는 컴파일되지 않는다 — 아직 없는 서명(verdict.ParseNodeJUnit · verdict.Conclude · verdict.Ending · verdict.ReasonBuildFailed ·
+// 구현 전에는 컴파일되지 않는다 — 아직 없는 서명(verdict.ParseNodeJUnit · verdict.Conclude · verdict.Ending · verdict.ReasonBuildFailed · verdict.ReasonToolFailed ·
 // configuration.Configuration 의 Languages · ImageNode 칸)에 기댄다. 그래서 이 테스트들은 그 서명을 쓰는 패키지(verdict · configuration)의
 // 기존 테스트와 같은 패키지에 두지 않고 이 폴더에 따로 둔다(기존 테스트가 함께 컴파일에 실패하지 않게).
 // 구현 워커가 맞출 서명 · 뜻은 TESTING.md "언어를 더하는 틀 — 단위 테스트가 기대는 서명". 구현이 끝나면 각 패키지로 옮겨도 된다.

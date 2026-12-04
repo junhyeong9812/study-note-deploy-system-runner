@@ -53,7 +53,7 @@ func TestLanguages_켠_언어만_받는다(t *testing.T) {
 }
 
 // 계약 2 · §27 "뜰 때 RUNNER_LANGUAGES 의 빈 값 · 겹침 · 모르는 이름 · 그 언어의 이미지 설정을 본다(틀리면 까닭 한 줄을 남기고 뜨지 않는다)".
-// 정한 것: 설정하지 않으면 python. 빈 조각 · 겹침 · 모르는 이름(대소문자 포함) · 켠 언어의 이미지 설정에 공백은 틀림 —
+// 정한 것: 설정하지 않으면 python. 조각의 앞뒤 공백은 뗀다(§28). 뗀 뒤의 빈 조각 · 겹침 · 모르는 이름(대소문자 포함) · 켠 언어의 이미지 설정에 공백은 틀림 —
 // 5초 안에 0 이 아닌 코드로 끝나고 출력에 그 설정의 이름이 든다.
 func TestStartup_RUNNER_LANGUAGES나_켠_언어의_이미지_설정이_틀리면_뜨지_않는다(t *testing.T) {
 	cases := []struct {
@@ -88,6 +88,16 @@ func TestStartup_RUNNER_LANGUAGES나_켠_언어의_이미지_설정이_틀리면
 			env["RUNNER_LANGUAGES"] = pythonLang
 			env["RUNNER_IMAGE_NODE"] = "runner-node:1 # 새 판"
 		})
+	})
+	t.Run("대조: 조각의 앞뒤 공백은 뗀다(§28)", func(t *testing.T) {
+		r := startRunner(t, func(env map[string]string) {
+			env["RUNNER_LANGUAGES"] = " python , javascript "
+			env["RUNNER_IMAGE_NODE"] = "runner-node:missing-" + randHex(4)
+		})
+		_, m, _ := r.get(t, "/health", nil)
+		if want := map[string]any{"python": true, "javascript": false}; !reflect.DeepEqual(m["images"], want) {
+			t.Fatalf("/health images = %v, want %v", m["images"], want)
+		}
 	})
 	t.Run("대조: 세 언어를 켜고 이미지가 없어도 뜬다(헬스가 알린다)", func(t *testing.T) {
 		startRunner(t, func(env map[string]string) {

@@ -168,6 +168,13 @@ func TestNode_거절하는_제출_파일은_rejected와_그_경로를_내고_컨
 		{"TypeScript 의 테스트 파일", typescriptLang, []file{f("more.test.ts", "export {};\n")}, []string{"more.test.ts"}},
 		{"TypeScript 의 tsconfig.json(빌드 설정은 문제의 것)", typescriptLang, []file{f("tsconfig.json", "{\"compilerOptions\":{\"strict\":false}}\n")}, []string{"tsconfig.json"}},
 		{"여럿이면 전부 보인다", typescriptLang, []file{f("a.test.ts", "export {};\n"), f("package.json", "{}\n"), f("ok.ts", "export {};\n")}, []string{"a.test.ts", "package.json"}},
+		// §28 — node 26 의 기본 테스트 파일 무늬 전부(node 26 으로 확인: 이 이름들은 node --test 가 테스트로 줍는다)
+		{"*-test.*", javascriptLang, []file{f("b-test.mjs", "export {};\n")}, []string{"b-test.mjs"}},
+		{"*_test.*", javascriptLang, []file{f("c_test.js", "export {};\n")}, []string{"c_test.js"}},
+		{"test-*.*", typescriptLang, []file{f("test-d.ts", "export {};\n")}, []string{"test-d.ts"}},
+		{"test.*", javascriptLang, []file{f("lib/test.mjs", "export {};\n")}, []string{"lib/test.mjs"}},
+		{"test 폴더 아래", javascriptLang, []file{f("test/e.mjs", "export {};\n"), f("sub/test/f.mjs", "export {};\n")}, []string{"sub/test/f.mjs", "test/e.mjs"}},
+		{"테스트 파일과 같은 경로도 거절이 먼저(§28)", javascriptLang, []file{f("mathutil.test.mjs", "export {};\n")}, []string{"mathutil.test.mjs"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -200,6 +207,56 @@ func TestNode_Python의_거절_규칙이_걸리지_않는다(t *testing.T) {
 	}
 	got := r.runLang(t, langReq{Language: javascriptLang, Mode: "baseline", Files: merge(dir(t, "node/js/solution"), extra...), Tests: dir(t, "node/js/tests")})
 	expectStatus(t, got, "passed", 200)
+}
+
+// 계약 7(§28): node 가 줍지 않는 이웃 이름(node 26 으로 확인)은 거절하지 않고, 테스트로 돌지도 않는다(이름이 늘지 않는다 — passed).
+func TestNode_테스트_파일_무늬의_이웃_이름은_거절하지_않는다(t *testing.T) {
+	r := nodeRunner(t)
+	extra := []file{
+		f("contest.js", "export const a = 1;\n"),
+		f("latest.mjs", "export const a = 1;\n"),
+		f("tester.js", "export const a = 1;\n"),
+		f("my.tests.mjs", "export const a = 1;\n"),
+		f("Test-y.mjs", "export const a = 1;\n"),
+		f("attest/x.js", "export const a = 1;\n"),
+		f("testing/x.js", "export const a = 1;\n"),
+		f("tests/x.js", "export const a = 1;\n"),
+		f("other/TEST/g.mjs", "export const a = 1;\n"),
+	}
+	got := r.runLang(t, langReq{Language: javascriptLang, Mode: "judge", Files: merge(dir(t, "node/js/solution"), extra...), Tests: dir(t, "node/js/tests"), Expected: prefixed("mathutil.test.mjs", mathutilNames)})
+	expectStatus(t, got, "passed", 200)
+}
+
+// 계약(§28 "전부 통과인데 도구가 실패로 끝난 실행"): node 26 의 JUnit 리포터는 부모 테스트가 하위 테스트 뒤에 던진 것 · describe 의 after 훅이
+// 던진 것을 결과에 싣지 않는다(통과한 <testcase> 만 남고 종료 코드에만 드러난다 — 실측). Node 는 종료 코드를 보는 언어라 이 실행은
+// passed 가 아니라 incomplete · tool_failed 이고, 같은 문제의 올바른 풀이는 passed 다.
+func TestNode_결과는_전부_통과인데_도구가_실패로_끝나면_tool_failed(t *testing.T) {
+	r := nodeRunner(t)
+	cases := []struct{ problem, name string }{
+		{"node/silent-parent", "parent.test.mjs::clamp::inside"},
+		{"node/silent-after", "after.test.mjs::sums::empty"},
+	}
+	for _, c := range cases {
+		t.Run(c.problem, func(t *testing.T) {
+			tests := dir(t, c.problem+"/tests")
+			good := r.runLang(t, langReq{Language: javascriptLang, Mode: "baseline", Files: dir(t, c.problem+"/solution"), Tests: tests})
+			expectStatus(t, good, "passed", 200)
+			if want := []string{c.name}; !reflect.DeepEqual(good.names(), want) {
+				t.Fatalf("이름 = %v, want %v", good.names(), want)
+			}
+			for _, mode := range []string{"judge", "baseline"} {
+				q := langReq{Language: javascriptLang, Mode: mode, Files: dir(t, c.problem+"/wrong"), Tests: tests}
+				if mode == "judge" {
+					q.Expected = good.names()
+				}
+				got := r.runLang(t, q)
+				expectStatus(t, got, "incomplete", 200)
+				if got.Reason != "tool_failed" {
+					t.Fatalf("%s: reason = %q, want tool_failed\n%s", mode, got.Reason, got)
+				}
+			}
+		})
+	}
 }
 
 // 계약 10: 실행의 로그 줄에 language 를 싣는다(§27). 정한 것: 지금의 실행 줄(`<추적 ID>:runner:실행 status=… reason=… files=…`)의

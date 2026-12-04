@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+	<testsuite name="clamp" time="0.006581" disabled="0" errors="0" tests="1" failures="0" skipped="0" timestamp="2026-12-04T10:43:30.422Z" hostname="3a82184a4254">
+		<testcase name="inside" time="0.001677" classname="clamp" file="/work/src/parent.test.mjs"/>
+	</testsuite>
+	<!-- tests 2 -->
+	<!-- suites 0 -->
+	<!-- pass 1 -->
+	<!-- fail 1 -->
+	<!-- cancelled 0 -->
+	<!-- skipped 0 -->
+	<!-- todo 0 -->
+	<!-- duration_ms 192.030132 -->
+</testsuites>
