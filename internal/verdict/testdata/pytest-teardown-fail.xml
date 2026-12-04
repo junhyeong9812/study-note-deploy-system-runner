@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites><testsuite name="pytest" errors="1" failures="1" skipped="0" tests="2" time="0.067" timestamp="2026-12-04T10:26:40.815567+00:00" hostname="f4b53bbca149"><testcase classname="test_tdf" name="test_plain" time="0.001" /><testcase classname="test_tdf" name="test_body_bad" time="0.001"><failure message="AssertionError: body fails on purpose&#10;assert 1 == 2">broken_teardown = 1
+
+    def test_body_bad(broken_teardown):
+&gt;       assert broken_teardown == 2, "body fails on purpose"
+E       AssertionError: body fails on purpose
+E       assert 1 == 2
+
+test_tdf.py:16: AssertionError</failure></testcase><testcase classname="test_tdf" name="test_body_bad" time="0.001"><error message="failed on teardown with &quot;RuntimeError: teardown broke&quot;">@pytest.fixture
+    def broken_teardown():
+        yield 1
+&gt;       raise RuntimeError("teardown broke")
+E       RuntimeError: teardown broke
+
+test_tdf.py:8: RuntimeError</error></testcase></testsuite></testsuites>

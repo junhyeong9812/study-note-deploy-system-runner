@@ -1,0 +1,2 @@
+test_xfail::test_pass	passed
+test_xfail::test_xfail	skipped

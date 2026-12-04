@@ -1,0 +1,6 @@
+test_mathutil::test_clamp_inside	passed
+test_mathutil::test_clamp_low	passed
+test_mathutil::test_clamp_high	passed
+test_mathutil::test_evens_empty	passed
+test_mathutil::test_evens_mixed	passed
+test_mathutil::test_evens_negative	passed
