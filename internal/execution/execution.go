@@ -62,6 +62,9 @@ type Result struct {
 	Duration        time.Duration
 	ExitCode        int  // 고정 명령의 종료 코드(종료 코드를 보는 언어만 passed 를 낮추는 데 쓴다 — 그 밖은 로그에만). 모르면 -1
 	Cancelled       bool // 클라이언트가 요청을 끊어 멈췄다(응답을 받을 쪽이 없다)
+	// ExitCodeUnknown 은 종료 코드를 읽지 못한 까닭(엔진의 오류 · 아직 돈다는 답 — 읽었으면 빔). 판정은 ExitCode -1 로 그대로 하고
+	// (종료 코드를 보는 언어에서는 낮춘다), httpapi 가 실행 줄과 함께 WARN 한 줄로 남긴다 — 엔진의 문제가 tool_failed 뒤에 묻히지 않게.
+	ExitCodeUnknown string
 }
 
 // Executor 는 컨테이너 하나로 제출 하나를 돌린다.
@@ -186,7 +189,12 @@ func (executor *Executor) Run(requestContext context.Context, parsed *submission
 	if streamErr != nil || runContext.Err() != nil {
 		return fail("명령의 출력 읽기", streamErr)
 	}
-	if exitCode, running, err := executor.Engine.ExecExitCode(runContext, execID); err == nil && !running {
+	switch exitCode, running, err := executor.Engine.ExecExitCode(runContext, execID); {
+	case err != nil:
+		result.ExitCodeUnknown = "엔진에 종료 코드를 묻지 못했다: " + err.Error()
+	case running:
+		result.ExitCodeUnknown = "출력이 끝났는데 엔진이 명령이 아직 돈다고 답했다"
+	default:
 		result.ExitCode = exitCode
 	}
 	state, err := executor.Engine.InspectContainer(runContext, containerID)

@@ -295,7 +295,7 @@ type Ending struct {
 	BuildFailed    bool   // 고정 명령이 빌드 단계의 표식을 남겼다
 	Result         []byte // 꺼낸 결과 파일 — 없거나 · 일반 파일이 아니거나 · 1MiB 를 넘으면 nil
 	ExitCode       int    // 고정 명령의 종료 코드(모르면 -1)
-	ExitCodeLowers bool   // 언어 설정의 칸 "종료 코드를 본다" — 참이면 0 이 아닌 종료 코드(모름 포함)가 passed 를 낮춘다
+	ExitCodeLowers bool   // 언어 설정의 칸 "종료 코드를 본다" — 참이면 0 이 아닌 종료 코드가 passed 를 낮춘다. 모름(-1)도 낮춘다 — 통과를 확인하지 못했으면 통과가 아니다
 }
 
 // Conclude 는 끝의 차례(명세 §27 · §28)로 판정한다: 시간 초과 → 메모리 초과 → (표식이 있고 결과 파일이 없으면) 빌드 실패 →
