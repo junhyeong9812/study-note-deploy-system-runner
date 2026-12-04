@@ -20,7 +20,7 @@ import (
 //		BuildFailed bool   // 고정 명령이 빌드 단계의 표식을 남겼다
 //		Result      []byte // 꺼낸 결과 파일 — 없거나 · 일반 파일이 아니거나 · 1MiB 를 넘으면 nil
 //		ExitCode    int    // 고정 명령의 종료 코드(모르면 -1)
-//		ExitCodeLowers bool // 언어 설정의 칸 "종료 코드를 본다"(Node 참 · Python 거짓) — 참이면 0 이 아닌 종료 코드가 passed 를 낮춘다
+//		ExitCodeLowers bool // 언어 설정의 칸 "종료 코드를 본다"(Node 참 · Python 거짓) — 참이면 0 이 아닌 종료 코드(모름 -1 포함)가 passed 를 낮춘다
 //	}
 //	func Conclude(ending Ending, parse func([]byte) ([]TestResult, error), expected []string) (status, reason string, tests []TestResult)
 //	const ReasonBuildFailed = "build_failed"
@@ -28,7 +28,8 @@ import (
 //
 // §28 "전부 통과인데 도구가 실패로 끝난 실행": ExitCodeLowers 가 참이고 결과대로의 판정이 passed 인데 ExitCode 가 0 이 아니면
 // incomplete · tool_failed. 종료 코드는 낮추는 데에만 쓴다 — passed 가 아닌 판정(failed · incomplete 의 다른 까닭)은 그대로이고,
-// 시간 초과 · 메모리 초과 · 빌드 실패 · no_result 가 먼저다. 종료 코드를 모를 때(-1)는 정하지 않았다(테스트하지 않는다).
+// 시간 초과 · 메모리 초과 · 빌드 실패 · no_result 가 먼저다. 종료 코드를 모를 때(-1 — 엔진에서 읽지 못함)도 종료 코드를 보는 언어에서는
+// 낮춘다(메인의 판정 — 통과를 확인하지 못했으면 통과가 아니다). 종료 코드를 보지 않는 언어(Python)는 -1 이어도 passed 그대로.
 //
 // 블랙박스(blackbox/node_judge_test.go)가 같은 차례를 실제 Docker 로 본다(타입 오류 → build_failed · 빌드 중 메모리 초과 → memory_exceeded ·
 // 표식을 지어낸 제출). 빌드 도중의 시간 초과는 블랙박스로 만들 길을 찾지 못해(tsc 를 오래 붙잡는 입력은 512MiB 를 먼저 넘었다) 여기서만 본다.
@@ -69,6 +70,10 @@ func TestConclude_끝의_차례(t *testing.T) {
 		{"종료 코드를 보는 언어: 결과 파일이 없으면 no_result", verdict.Ending{ExitCode: 1, ExitCodeLowers: true}, nil, verdict.StatusIncomplete, verdict.ReasonNoResult},
 		{"종료 코드를 보지 않는 언어(Python): 전부 통과면 종료 코드 1 이어도 passed(지금 그대로)", verdict.Ending{Result: []byte(passingDocument), ExitCode: 1}, []string{"t::a"}, verdict.StatusPassed, ""},
 		{"종료 코드를 보지 않는 언어(Python): baseline 도 passed", verdict.Ending{Result: []byte(passingDocument), ExitCode: 1}, nil, verdict.StatusPassed, ""},
+		{"종료 코드를 보는 언어: 종료 코드를 모름(-1)도 낮춘다 — judge", verdict.Ending{Result: []byte(passingDocument), ExitCode: -1, ExitCodeLowers: true}, []string{"t::a"}, verdict.StatusIncomplete, verdict.ReasonToolFailed},
+		{"종료 코드를 보는 언어: 종료 코드를 모름(-1)도 낮춘다 — baseline", verdict.Ending{Result: []byte(passingDocument), ExitCode: -1, ExitCodeLowers: true}, nil, verdict.StatusIncomplete, verdict.ReasonToolFailed},
+		{"종료 코드를 보지 않는 언어(Python): 종료 코드를 몰라도(-1) passed", verdict.Ending{Result: []byte(passingDocument), ExitCode: -1}, []string{"t::a"}, verdict.StatusPassed, ""},
+		{"종료 코드를 보는 언어: 종료 코드를 몰라도(-1) 실패는 failed 그대로", verdict.Ending{Result: []byte(failingDocument), ExitCode: -1, ExitCodeLowers: true}, nil, verdict.StatusFailed, ""},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
