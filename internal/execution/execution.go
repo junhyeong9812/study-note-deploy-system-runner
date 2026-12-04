@@ -203,8 +203,8 @@ func (executor *Executor) Run(requestContext context.Context, parsed *submission
 	streamErr := executor.stream(runContext, execID, tail)
 	result.Output, result.OutputTruncated = tail.result()
 
-	// 끝의 우선순위(명세 §15): 러너의 오류 → 시간 초과 → OOMKilled → 결과 파일.
-	// 요청이 끊겼거나 기한이 지났으면 stopped 가 그 까닭으로 가른다(스트림의 오류보다 먼저).
+	// 끝의 차례(명세 §15 · §27): 러너의 오류 · 끊김 · 시간 초과는 여기서 stopped 가 가른다(스트림의 오류보다 먼저) —
+	// 그 뒤의 차례(메모리 초과 → 빌드 실패 → 결과 파일)는 모은 증거로 verdict.Conclude 가 정한다.
 	if streamErr != nil || runContext.Err() != nil {
 		return fail("명령의 출력 읽기", streamErr)
 	}
@@ -215,33 +215,24 @@ func (executor *Executor) Run(requestContext context.Context, parsed *submission
 	if err != nil {
 		return fail("컨테이너 조회", err)
 	}
-	if state.OOMKilled {
-		result.Status = verdict.StatusMemoryExceeded
-		return result
+	ending := verdict.Ending{OOMKilled: state.OOMKilled, ExitCode: result.ExitCode}
+	if !ending.OOMKilled { // 메모리 초과면 파일을 꺼내지 않는다 — 판정이 정해져 있다
+		document, readable, err := executor.readFile(runContext, containerID, resultFilePath)
+		if err == nil && !readable && runContext.Err() != nil {
+			err = runContext.Err() // 기한 · 끊김에 꺼내기가 잘렸다 — 결과 파일의 탓(no_result)이 아니다
+		}
+		if err != nil {
+			return fail("결과 파일 꺼내기", err)
+		}
+		if readable {
+			ending.Result = document
+		}
 	}
-
-	document, readable, err := executor.readResultFile(runContext, containerID)
-	if err == nil && !readable && runContext.Err() != nil {
-		err = runContext.Err() // 기한 · 끊김에 꺼내기가 잘렸다 — 결과 파일의 탓(no_result)이 아니다
-	}
-	if err != nil {
-		return fail("결과 파일 꺼내기", err)
-	}
-	if !readable {
-		result.Status, result.Reason = verdict.StatusIncomplete, verdict.ReasonNoResult
-		return result
-	}
-	tests, err := verdict.ParseJUnit(document)
-	if err != nil {
-		result.Status, result.Reason = verdict.StatusIncomplete, verdict.ReasonNoResult
-		return result
-	}
-	result.Tests = tests
 	var expected []string
 	if parsed.Mode == submission.ModeJudge {
 		expected = parsed.ExpectedTests
 	}
-	result.Status, result.Reason = verdict.Judge(tests, expected)
+	result.Status, result.Reason, result.Tests = verdict.Conclude(ending, verdict.ParseJUnit, expected)
 	return result
 }
 
@@ -297,10 +288,10 @@ func (executor *Executor) stream(runContext context.Context, execID string, tail
 	return copyMultiplexed(tail, output)
 }
 
-// readResultFile 은 결과 파일 하나를 꺼낸다. 없음 · 일반 파일이 아님 · 1MB 초과는 readable=false(오류가 아니다).
+// readFile 은 컨테이너 안의 파일 하나(결과 파일 · 빌드 실패의 표식)를 꺼낸다. 없음 · 일반 파일이 아님 · 1MB 초과는 readable=false(오류가 아니다).
 // 엔진이 404 가 아닌 오류로 답하면 err.
-func (executor *Executor) readResultFile(runContext context.Context, containerID string) (document []byte, readable bool, err error) {
-	archive, err := executor.Engine.GetArchive(runContext, containerID, resultFilePath)
+func (executor *Executor) readFile(runContext context.Context, containerID, path string) (document []byte, readable bool, err error) {
+	archive, err := executor.Engine.GetArchive(runContext, containerID, path)
 	if errors.Is(err, engine.ErrNotFound) {
 		return nil, false, nil
 	}

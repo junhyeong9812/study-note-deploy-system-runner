@@ -1,5 +1,5 @@
-// Package verdict 는 결과 파일(JUnit XML)을 읽어 판정한다(명세 §14 "판정" · §15 "판정의 대조").
-// 종료 코드는 보지 않는다 — 결과 파일의 테스트 이름과 결과만 본다.
+// Package verdict 는 결과 파일(JUnit XML)을 읽어 판정한다(명세 §14 "판정" · §15 "판정의 대조" · §27 · §28 "끝의 차례").
+// 통과는 결과 파일의 테스트 이름과 결과로만 정한다 — 종료 코드는 그 언어 설정이 볼 때 passed 를 낮추는 데에만 쓴다(Conclude).
 package verdict
 
 import (
@@ -25,6 +25,8 @@ const (
 	ReasonMissingTests    = "missing_tests"
 	ReasonUnexpectedTests = "unexpected_tests"
 	ReasonSkipped         = "skipped"
+	ReasonBuildFailed     = "build_failed" // 고정 명령의 빌드 단계가 실패했다(명세 §26 · §27 — backend · front 가 이 글자를 보인다)
+	ReasonToolFailed      = "tool_failed"  // 결과는 전부 통과인데 테스트 도구가 실패로 끝났다(명세 §28 — 종료 코드를 보는 언어만)
 
 	OutcomePassed  = "passed"
 	OutcomeFailed  = "failed"
@@ -54,57 +56,122 @@ type junitText struct {
 type junitTestCase struct {
 	ClassName string     `xml:"classname,attr"`
 	Name      string     `xml:"name,attr"`
+	File      string     `xml:"file,attr"`
 	Time      string     `xml:"time,attr"`
 	Failure   *junitText `xml:"failure"`
 	Error     *junitText `xml:"error"`
 	Skipped   *junitText `xml:"skipped"`
 }
 
+// junitTestSuite 는 <testsuites> · <testsuite> 하나 — 둘 다 <testcase> 와 <testsuite> 를 품을 수 있다(Node 는 묶음을 중첩하고
+// 최상위 테스트를 <testsuites> 바로 아래에 둔다).
 type junitTestSuite struct {
-	TestCases []junitTestCase `xml:"testcase"`
+	XMLName   xml.Name
+	Name      string           `xml:"name,attr"`
+	Failures  string           `xml:"failures,attr"`
+	Errors    string           `xml:"errors,attr"`
+	TestCases []junitTestCase  `xml:"testcase"`
+	Suites    []junitTestSuite `xml:"testsuite"`
 }
 
-// ParseJUnit 은 pytest 의 JUnit XML(<testsuites><testsuite><testcase>…)을 읽는다. 루트가 <testsuite> 여도 읽는다.
-// 이름 = classname + "::" + name.
-func ParseJUnit(document []byte) ([]TestResult, error) {
-	var root struct {
-		XMLName   xml.Name
-		Suites    []junitTestSuite `xml:"testsuite"`
-		TestCases []junitTestCase  `xml:"testcase"`
-	}
+// readJUnit 은 결과 파일의 뿌리(<testsuites> 또는 <testsuite>)를 읽는다. 그 밖의 뿌리 · 깨진 XML 은 ErrUnreadable.
+func readJUnit(document []byte) (junitTestSuite, error) {
+	var root junitTestSuite
 	if err := xml.Unmarshal(document, &root); err != nil {
-		return nil, ErrUnreadable
+		return junitTestSuite{}, ErrUnreadable
 	}
-	var cases []junitTestCase
-	switch root.XMLName.Local {
-	case "testsuites":
-		for _, suite := range root.Suites {
-			cases = append(cases, suite.TestCases...)
-		}
-	case "testsuite":
-		cases = root.TestCases
-	default:
-		return nil, ErrUnreadable
+	if root.XMLName.Local != "testsuites" && root.XMLName.Local != "testsuite" {
+		return junitTestSuite{}, ErrUnreadable
 	}
-	results := make([]TestResult, 0, len(cases))
-	teardownErrors := make([]bool, 0, len(cases))
-	for _, testCase := range cases {
-		result := TestResult{Name: testCase.ClassName + "::" + testCase.Name, Outcome: OutcomePassed}
-		switch {
-		case testCase.Failure != nil:
-			result.Outcome, result.Message = OutcomeFailed, messageOf(testCase.Failure)
-		case testCase.Error != nil:
-			result.Outcome, result.Message = OutcomeError, messageOf(testCase.Error)
-		case testCase.Skipped != nil:
-			result.Outcome, result.Message = OutcomeSkipped, messageOf(testCase.Skipped)
-		}
-		if seconds, err := strconv.ParseFloat(testCase.Time, 64); err == nil && seconds > 0 {
-			result.DurationSeconds = seconds
-		}
-		results = append(results, result)
+	return root, nil
+}
+
+// visitTestCases 는 suite 아래의 <testcase> 를 어느 깊이에 있든 모두 visit 에 넘긴다(명세 §27 — 읽는 쪽이 한 건도 빠뜨리지 않는다).
+// 묶음마다 제 <testcase> 를 먼저, 그다음 중첩된 묶음을 차례로 본다. suitePath 는 뿌리를 뺀, 그 <testcase> 를 감싼 묶음들의 이름(바깥부터).
+// 돌려주는 값은 suite 아래의 <testcase> 수.
+func visitTestCases(suite junitTestSuite, suitePath []string, visit func(testCase junitTestCase, suitePath []string)) int {
+	count := 0
+	for _, testCase := range suite.TestCases {
+		visit(testCase, suitePath)
+		count++
+	}
+	for _, nested := range suite.Suites {
+		count += visitTestCases(nested, append(suitePath[:len(suitePath):len(suitePath)], nested.Name), visit)
+	}
+	return count
+}
+
+// resultOf 는 <testcase> 하나를 이름 name 의 결과로 읽는다.
+func resultOf(testCase junitTestCase, name string) TestResult {
+	result := TestResult{Name: name, Outcome: OutcomePassed}
+	switch {
+	case testCase.Failure != nil:
+		result.Outcome, result.Message = OutcomeFailed, messageOf(testCase.Failure)
+	case testCase.Error != nil:
+		result.Outcome, result.Message = OutcomeError, messageOf(testCase.Error)
+	case testCase.Skipped != nil:
+		result.Outcome, result.Message = OutcomeSkipped, messageOf(testCase.Skipped)
+	}
+	if seconds, err := strconv.ParseFloat(testCase.Time, 64); err == nil && seconds > 0 {
+		result.DurationSeconds = seconds
+	}
+	return result
+}
+
+// ParseJUnit 은 pytest 의 JUnit XML(<testsuites><testsuite><testcase>…)을 읽는다. 루트가 <testsuite> 여도 읽고,
+// <testcase> 는 어느 깊이에 있어도 읽는다. 이름 = classname + "::" + name(Python 의 이름 — 명세 §27 무변경).
+func ParseJUnit(document []byte) ([]TestResult, error) {
+	root, err := readJUnit(document)
+	if err != nil {
+		return nil, err
+	}
+	var results []TestResult
+	var teardownErrors []bool
+	visitTestCases(root, nil, func(testCase junitTestCase, _ []string) {
+		results = append(results, resultOf(testCase, testCase.ClassName+"::"+testCase.Name))
 		teardownErrors = append(teardownErrors, testCase.Error != nil && strings.HasPrefix(testCase.Error.Message, teardownErrorPrefix))
-	}
+	})
 	return mergeTeardownErrors(results, teardownErrors), nil
+}
+
+// nodeSourcePrefix 는 Node 의 <testcase file="…"> 에서 떼는 실행 폴더(execution 의 /work/src — 고정 명령이 그곳에서 돈다).
+const nodeSourcePrefix = "/work/src/"
+
+// ErrFailedSuiteWithoutTests 는 실패한 묶음(failures · errors 가 0 이 아님) 아래에 <testcase> 가 하나도 없는 결과 —
+// 무엇이 실패했는지 읽을 수 없으므로 결과 파일을 읽지 못한 것으로 본다(incomplete · no_result — 명세 §27).
+var ErrFailedSuiteWithoutTests = errors.New("실패한 묶음에 testcase 가 없다")
+
+// ParseNodeJUnit 은 Node(node:test)의 JUnit 리포터가 낸 결과를 읽는다(명세 §27 · §28). 이름 =
+// <테스트 파일의 경로(file 속성에서 실행 폴더를 뗀 것)>::<감싼 describe 들(바깥부터)>::<test>. classname 은 쓰지 않는다
+// (최상위는 늘 "test" · 중첩은 점으로 이어 describe 이름의 점과 가를 수 없다). pytest 의 teardown 합치기는 하지 않는다.
+func ParseNodeJUnit(document []byte) ([]TestResult, error) {
+	root, err := readJUnit(document)
+	if err != nil {
+		return nil, err
+	}
+	if failedSuiteWithoutTests(root) {
+		return nil, ErrFailedSuiteWithoutTests
+	}
+	results := []TestResult{}
+	visitTestCases(root, nil, func(testCase junitTestCase, suitePath []string) {
+		parts := append([]string{strings.TrimPrefix(testCase.File, nodeSourcePrefix)}, suitePath...)
+		results = append(results, resultOf(testCase, strings.Join(append(parts, testCase.Name), "::")))
+	})
+	return results, nil
+}
+
+// failedSuiteWithoutTests 는 suite 와 그 아래의 묶음 가운데 실패했는데 아래에 <testcase> 가 하나도 없는 것이 있는가.
+func failedSuiteWithoutTests(suite junitTestSuite) bool {
+	for _, nested := range suite.Suites {
+		failed := (nested.Failures != "" && nested.Failures != "0") || (nested.Errors != "" && nested.Errors != "0")
+		if failed && visitTestCases(nested, nil, func(junitTestCase, []string) {}) == 0 {
+			return true
+		}
+		if failedSuiteWithoutTests(nested) {
+			return true
+		}
+	}
+	return false
 }
 
 // teardownErrorPrefix 는 pytest 가 fixture 정리의 실패를 따로 쓰는 <error> 의 message 머리.
@@ -219,4 +286,39 @@ func Judge(results []TestResult, expected []string) (status, reason string) {
 		return StatusIncomplete, ReasonSkipped
 	}
 	return StatusPassed, ""
+}
+
+// Ending 은 실행이 끝난 뒤의 증거(러너 오류 · 끊김은 이것을 모으기 전에 갈린다 — execution).
+type Ending struct {
+	TimedOut       bool   // 러너가 기한(time_limit_seconds + 준비 여유)에 끊었다
+	OOMKilled      bool   // Docker 의 State.OOMKilled
+	BuildFailed    bool   // 고정 명령이 빌드 단계의 표식을 남겼다
+	Result         []byte // 꺼낸 결과 파일 — 없거나 · 일반 파일이 아니거나 · 1MiB 를 넘으면 nil
+	ExitCode       int    // 고정 명령의 종료 코드(모르면 -1)
+	ExitCodeLowers bool   // 언어 설정의 칸 "종료 코드를 본다" — 참이면 0 이 아닌 종료 코드(모름 포함)가 passed 를 낮춘다
+}
+
+// Conclude 는 끝의 차례(명세 §27 · §28)로 판정한다: 시간 초과 → 메모리 초과 → (표식이 있고 결과 파일이 없으면) 빌드 실패 →
+// 결과 파일 없음 · 읽지 못함(no_result) → 결과의 판정(Judge) → (종료 코드를 보는 언어에서 passed 인데 종료 코드가 0 이 아니면) tool_failed.
+// 종료 코드는 passed 를 낮추는 데에만 쓴다 — 통과를 만들지 않는다(§13). parse 는 언어의 읽는 법 · expected 가 nil 이면 baseline.
+func Conclude(ending Ending, parse func([]byte) ([]TestResult, error), expected []string) (status, reason string, tests []TestResult) {
+	switch {
+	case ending.TimedOut:
+		return StatusTimeout, "", nil
+	case ending.OOMKilled:
+		return StatusMemoryExceeded, "", nil
+	case ending.Result == nil && ending.BuildFailed:
+		return StatusIncomplete, ReasonBuildFailed, nil
+	case ending.Result == nil:
+		return StatusIncomplete, ReasonNoResult, nil
+	}
+	tests, err := parse(ending.Result)
+	if err != nil {
+		return StatusIncomplete, ReasonNoResult, nil
+	}
+	status, reason = Judge(tests, expected)
+	if status == StatusPassed && ending.ExitCodeLowers && ending.ExitCode != 0 {
+		return StatusIncomplete, ReasonToolFailed, tests
+	}
+	return status, reason, tests
 }
