@@ -27,7 +27,7 @@ BLACKBOX_DOCKER_SOCKET=/path/docker.sock …                   # 러너에 RUNNE
 | 칸 | 꼴 | 규칙 |
 |---|---|---|
 | `mode` | `"baseline"` \| `"judge"` | 필수. 그 밖 · 없음 → 422 `bad_mode` |
-| `language` | `"python"` | 필수. 그 밖(대소문자 포함) → 422 `bad_language` |
+| `language` | `"python"` \| `"javascript"` \| `"typescript"` | 필수. 그 밖(대소문자 포함) → 422 `bad_language`. 러너가 아는 이름이어도 켜지 않은 언어(`RUNNER_LANGUAGES` 밖)면 422 `bad_language`(아래 "언어를 더하는 틀") |
 | `time_limit_seconds` | 정수 1~300 | 필수(기본값 없음). 밖 · 없음 → 422 `bad_time_limit` |
 | `files` | `[{path, content_base64}]` | 제출물. 비어도 된다 |
 | `tests` | `[{path, content_base64}]` | 문제의 `tests/` 의 내용. 경로는 `tests/` **안에서의** 상대 경로이고 실행 폴더의 **루트**에 놓인다(P0 의 "제출물 위에 `tests/` 를 그대로 덮는다") |
@@ -416,7 +416,7 @@ type Ending struct {
 	OOMKilled   bool   // Docker 의 State.OOMKilled
 	BuildFailed bool   // 고정 명령이 빌드 단계의 표식을 남겼다
 	Result      []byte // 꺼낸 결과 파일 — 없거나 · 일반 파일이 아니거나 · 1MiB 를 넘으면 nil
-	ExitCode       int  // 고정 명령의 종료 코드(모르면 -1 — 그때의 뜻은 정하지 않았다)
+	ExitCode       int  // 고정 명령의 종료 코드(모르면 -1 — 모름(-1)도 낮춘다 — 통과를 확인하지 못했으면 통과가 아니다)
 	ExitCodeLowers bool // 언어 설정의 칸 "종료 코드를 본다"(Node 참 · Python 거짓)
 }
 const ReasonToolFailed = "tool_failed" // ExitCodeLowers 이고 결과대로 passed 인데 ExitCode ≠ 0
@@ -445,6 +445,9 @@ ImageNode string   // RUNNER_IMAGE_NODE — 기본 runner-node:1
 | | `TestLoad_켠_언어의_이미지_설정에_공백이_들면_그_이름을_담은_오류`(6가지 — 대조 셋 포함) | 뜰 때의 검사 | 빨강(대조 셋은 초록) |
 | `internal/languagecontract/node_junit_test.go` | `TestParseNodeJUnit_…`(이름은 파일과 describe · 두 파일의 같은 이름 · 서로 다른 describe 의 같은 이름 · 실패의 글 · 리포터의 모든 꼴 · 실패한 묶음에 testcase 없음 · 깨진 XML) | 이름(Node) · 결과 읽기 | 컴파일 안 됨 |
 | `internal/languagecontract/conclude_test.go` | `TestConclude_끝의_차례`(24가지 — §28 의 11가지 포함) · `TestConclude_Node의_조용한_통과는_종료_코드로_낮춘다`(실측 결과 둘) · `TestReasonToolFailed_낱말` · `TestReasonBuildFailed_낱말` | 빌드 실패 · 끝의 차례 · 조용한 통과(§28) | 컴파일 안 됨 |
+| | `TestConclude_끝의_차례` 의 -1 줄들(12-04 리뷰 1차 뒤 — 종료 코드를 보는 언어에서 모름(-1)은 `tool_failed` · 보지 않는 언어(Python)는 -1 이어도 `passed`) | 종료 코드를 모를 때 | 초록(구현 뒤) |
+| `internal/language/settings_test.go` | `TestLookup_언어마다_종료_코드를_보는지와_이미지_설정의_이름`(python 은 종료 코드를 보지 않고 javascript · typescript 는 본다 · 이미지 설정의 이름 `RUNNER_IMAGE_PYTHON` · `RUNNER_IMAGE_NODE`) | 언어 설정의 값 | 초록(구현 뒤) |
+| `internal/configuration/images_test.go` | `TestImages_켠_언어마다_그_언어의_이미지_설정의_값` | 켜는 언어 · 이미지의 설정 | 초록(구현 뒤) |
 | `internal/languagecontract/configuration_test.go` | `TestLoad_RUNNER_LANGUAGES가_없으면_python만_켜고_이미지는_지금과_같다` · `TestLoad_RUNNER_LANGUAGES의_언어를_켜고_RUNNER_IMAGE_NODE를_읽는다` | 켜는 언어 · 이미지의 설정 | 컴파일 안 됨 |
 
 `testdata/node-*.xml` 은 node 26 의 JUnit 리포터가 실제로 낸 것이다(`node-describe` · `node-starter` · `node-toplevel-nested` — p7-probe, `node-reporter-shapes` · `node-names` — 이 테스트를 쓰며 러너의 상한 그대로 돌린 것).
@@ -470,6 +473,7 @@ ImageNode string   // RUNNER_IMAGE_NODE — 기본 runner-node:1
 | | `TestNode_테스트_파일_무늬의_이웃_이름은_거절하지_않는다`(§28) | 거절(Node) | 〃 |
 | | `TestNode_결과는_전부_통과인데_도구가_실패로_끝나면_tool_failed`(`silent-parent` · `silent-after` — 올바른 풀이 passed · 틀린 풀이 judge · baseline 모두 `tool_failed`) | 끝의 차례(§28) | 〃 |
 | | `TestNode_실행_줄에_language를_싣는다`(javascript · typescript) | 로그 | 〃 |
+| `exit_code_test.go` | `TestPython_결과는_전부_통과면_종료_코드가_0이_아니어도_passed`(`subs/atexit-exit1` — 풀이가 atexit 로 `os._exit(1)` · judge · baseline) | Python 은 종료 코드를 보지 않는다(§28 · 리뷰 1차의 재현) | `runner-python:test` |
 | `node_isolation_test.go` | `TestNodeIsolation_네트워크로_나갈_수_없다` · `…쓸_수_있는_곳은_work_tmp뿐이고_그곳에서_실행할_수_없다`(작업 자리 `noexec` 포함) · `…uid_권한_환경_변수_자원_상한이_계약대로다` · `…프로세스를_끝없이_만들_수_없다` · `…끝나지_않으면_시간_상한에서_죽이고_timeout` | 격리(Node 에서도 그대로) | 〃 |
 
 - Node 의 테스트는 테스트마다 세 언어를 켠 러너를 따로 띄운다(`nodeRunner` — TestMain 이 내리는 공유 러너는 Python 만 켠 것 그대로).
@@ -520,5 +524,8 @@ ImageNode string   // RUNNER_IMAGE_NODE — 기본 runner-node:1
 
 - **Node(§28 — §15 와 같은 등급으로 "주인만 쓴다"의 전제 아래 받아들인다)**: 제출 코드가 결과 파일을 쓰고 부모(`node --test`)를 SIGKILL 하거나, 부모의 쓰기 자리에 맞춰 앞부분을 CDATA 로 감싸 이어 붙이면 지어낸 결과가 `passed` 로 읽힌다. `node:assert` 를 바꾸는 것도 막지 못한다. 그래서 이 길들도 "막힌다"를 테스트로 쓰지 않았다(`TestNode_속이는_제출은_passed가_되지_않는다` 는 단순한 꼴 — import 때 `process.exit(0)` · 결과를 쓰고 `process.exit(0)` — 만 본다).
 - **baseline 에서는 결과에 아예 없는 테스트를 잡지 못한다**(§27): 읽는 쪽은 결과 안의 `<testcase>` 를 하나도 빠뜨리지 않지만, 도구가 결과에 싣지 않은 테스트는 기대 목록이 없는 baseline 에서 보이지 않는다 — judge 의 기대 목록 대조가 잡는다(Node 의 부모 테스트 · `after` 훅의 실패는 종료 코드로 `tool_failed` 가 잡는다).
+- **TypeScript 의 타입 검사가 지키는 것은 테스트 파일이 보는 선언 타입까지다**: 풀이 안쪽의 타입 오류는 제출이 끌 수 있다(`// @ts-nocheck` · `// @ts-ignore` · `as any` · 구현을 `.js` 로 두고 `.d.ts` 로 선언 · `.d.ts` 안의 오류는 `skipLibCheck` 가 건너뛴다). 타입을 올바르게 쓰는 것 자체를 채점 기준으로 삼지 못한다.
+- **문제의 테스트 파일 이름이 `-` 로 시작하면** Node 가 그 이름을 옵션으로 읽어 정직한 풀이도 실패한다(`bad option`) — 문제를 쓸 때 피한다(그런 문제는 baseline 이 통과하지 못해 드러난다).
+- **실패의 글을 `<system-out>` 에서 읽는 것(명세 §26)은 아직 없다** — `<failure>` · `<error>` 에만 읽는다. 그 꼴은 Rust 의 결과에서만 나온다(Go · Rust 를 붙일 때 더한다).
 - **빌드(tsc) 도중의 시간 초과는 블랙박스로 만들지 못해 단위(`TestConclude_끝의_차례`)로만 본다** — tsc 를 오래 붙잡는 입력은 512MiB 를 먼저 넘었다.
 - **§13 ④ 같은 프로세스 안에서 결과를 지어내는 코드**(풀이 모듈이 import 될 때 pytest 내부를 바꿈 · 결과 파일을 직접 쓰고 `os._exit` · `sys.modules` 바꾸기)는 **막지 못한다** — 테스트와 풀이가 한 프로세스에서 도는 한 구조의 한계이고 "주인만 쓴다"의 전제 아래 받아들인다. 그래서 이 길은 "막힌다"도 "막히지 않는다"도 테스트로 쓰지 않았다. 결과 파일 시험(깨짐 · 1MiB 초과 · 링크)은 이 한계를 막는 시험이 아니라 **러너가 이상한 결과 파일에 휘둘리지 않는지**(통과로 읽지 않는지)의 시험이다.
