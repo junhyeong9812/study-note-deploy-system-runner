@@ -206,7 +206,7 @@ func (server *Server) finish(requestID string, parsed *submission.Submission, re
 		level, requestID, statusWord, result.Reason, parsed.Language, parsed.Mode, len(parsed.Files), len(parsed.Tests), len(result.Tests),
 		result.ExitCode, result.Duration.Seconds(), result.OutputTruncated, result.Detail)
 	if result.ExitCodeUnknown != "" {
-		server.Logger.Printf("WARN %s:runner:실행 language=%s 종료 코드를 모른다(판정은 -1 로 — 종료 코드를 보는 언어에서는 passed 를 낮춘다): %s",
+		server.Logger.Printf("WARN %s:runner:실행 language=%s 종료 코드를 모른다(판정은 -1 로 — 종료 코드를 보는 언어에서는 passed 를 낮춘다) detail=%q",
 			requestID, parsed.Language, result.ExitCodeUnknown)
 	}
 	if result.Cancelled {

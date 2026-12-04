@@ -287,7 +287,10 @@ func (client *Client) StartExec(ctx context.Context, execID string) (io.ReadClos
 	return response.Body, nil
 }
 
-// ExecExitCode 는 끝난 명령의 종료 코드(아직 돌면 running = true).
+// ErrExitCodeMissing 은 엔진이 명령이 끝났다면서 종료 코드를 비워 답한 것 — 종료 코드를 모른다(0 으로 읽지 않는다).
+var ErrExitCodeMissing = errors.New("엔진이 끝난 명령의 종료 코드를 비워 답했다")
+
+// ExecExitCode 는 끝난 명령의 종료 코드(아직 돌면 running = true). 끝났는데 종료 코드가 비었으면 ErrExitCodeMissing.
 func (client *Client) ExecExitCode(ctx context.Context, execID string) (exitCode int, running bool, err error) {
 	var inspected struct {
 		Running  bool `json:"Running"`
@@ -297,7 +300,10 @@ func (client *Client) ExecExitCode(ctx context.Context, execID string) (exitCode
 		return 0, false, err
 	}
 	if inspected.ExitCode == nil {
-		return 0, inspected.Running, nil
+		if inspected.Running {
+			return 0, true, nil
+		}
+		return 0, false, ErrExitCodeMissing
 	}
 	return *inspected.ExitCode, inspected.Running, nil
 }
