@@ -38,7 +38,14 @@ const (
 
 	// §18 로 더한 것.
 	faultCreateLate = "create-late" // POST /containers/create 를 createDelay 만큼 늦춘 뒤, 부른 쪽이 끊었어도 엔진에 넘긴다
+
+	// §28 · 리뷰 1차의 반영(종료 코드를 모를 때)으로 더한 것.
+	faultExecInspect500     = "exec-inspect-500"     // GET /exec/{id}/json(명령의 종료 코드 조회)에 엔진에 넘기지 않고 500 · 까닭 execInspectFailure
+	faultExecInspectRunning = "exec-inspect-running" // GET /exec/{id}/json 에 엔진에 넘기지 않고 "아직 돈다"(Running true · ExitCode null)
 )
+
+// execInspectFailure 는 exec-inspect-500 이 엔진의 까닭으로 싣는 글(러너의 로그에 드러나는지 본다).
+const execInspectFailure = "blackbox injected exec inspect failure"
 
 // deleteDelay 는 delete-slow 가 지우기 하나를 늦추는 시간.
 const deleteDelay = 2 * time.Second
@@ -52,6 +59,7 @@ var (
 	reExecStart  = regexp.MustCompile(`^/exec/[^/]+/start$`)
 	reContainer  = regexp.MustCompile(`^/containers/[^/]+$`)
 	reImageJSON  = regexp.MustCompile(`^/images/.+/json$`)
+	reExecJSON   = regexp.MustCompile(`^/exec/[^/]+/json$`)
 	reHijackPath = regexp.MustCompile(`^/(exec/[^/]+/start|containers/[^/]+/attach)$`)
 )
 
@@ -166,6 +174,7 @@ func (e *faultEngine) active(method, path string) string {
 	case f == faultDeleteSlow && method == "DELETE" && reContainer.MatchString(path):
 	case f == faultInfoHold && method == "GET" && path == "/info":
 	case f == faultCreateLate && method == "POST" && path == "/containers/create":
+	case (f == faultExecInspect500 || f == faultExecInspectRunning) && method == "GET" && reExecJSON.MatchString(path):
 	case f == faultImageHold && method == "GET" && reImageJSON.MatchString(path):
 		e.mu.Lock()
 		first := e.hits[f] == 0 // 첫 하나만 붙잡는다(뒤의 /health 등은 그대로 넘긴다)
@@ -230,6 +239,16 @@ func (e *faultEngine) handle(c net.Conn) {
 			msg := `{"message":"blackbox: injected delete failure"}`
 			fmt.Fprintf(c, "HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", len(msg), msg)
 			e.record(fmt.Sprintf("%s %s → 500 (고장)", req.Method, path))
+			continue
+		}
+		if fault == faultExecInspect500 || fault == faultExecInspectRunning {
+			_, _ = io.Copy(io.Discard, req.Body)
+			status, msg := "500 Internal Server Error", `{"message":"`+execInspectFailure+`"}`
+			if fault == faultExecInspectRunning {
+				status, msg = "200 OK", `{"Running":true,"ExitCode":null}`
+			}
+			fmt.Fprintf(c, "HTTP/1.1 %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", status, len(msg), msg)
+			e.record(fmt.Sprintf("%s %s → %s (고장)", req.Method, path, status))
 			continue
 		}
 		if fault == faultImageHold || fault == faultInfoHold {
