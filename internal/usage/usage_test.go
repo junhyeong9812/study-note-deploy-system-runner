@@ -45,7 +45,7 @@ func TestOpen_하루_파일의_긴_줄과_읽지_못한_어제_파일은_WARN_�
 		}
 		expectWindow(t, "today", snapshot.Today, 1, map[string]int{"passed": 1})
 		expectWindow(t, "last_hour", snapshot.LastHour, 2, map[string]int{"passed": 1, "failed": 1})
-		if got := strings.Count(logged.String(), "WARN"); got != 2 {
+		if got := countLinesAtLevel(logged.String(), "WARN"); got != 2 {
 			t.Fatalf("WARN 줄 = %d, want 2(파일마다 한 줄):\n%s", got, logged.String())
 		}
 	})
@@ -68,7 +68,7 @@ func TestOpen_하루_파일의_긴_줄과_읽지_못한_어제_파일은_WARN_�
 			t.Fatal(err)
 		}
 		expectWindow(t, "today", snapshot.Today, 1, map[string]int{})
-		if got := strings.Count(logged.String(), "WARN"); got != 1 {
+		if got := countLinesAtLevel(logged.String(), "WARN"); got != 1 {
 			t.Fatalf("WARN 줄 = %d, want 1:\n%s", got, logged.String())
 		}
 	})
@@ -103,6 +103,18 @@ func TestStart_하루_파일의_끝이_줄바꿈이_아니어도_덧붙인_줄�
 		content, _ := os.ReadFile(path)
 		t.Fatalf("다시 읽은 줄 = %+v, want start 17 · start %d\n파일:\n%q", events, c.moment.Unix(), content)
 	}
+}
+
+// countLinesAtLevel 은 수준 칸(줄의 첫 낱말 — 테스트의 로거는 머리말 · 시각 없이 `WARN …` 으로 찍는다)이 level 인 줄을 센다.
+// 낱말을 본문 전체에서 세면 줄에 실린 경로(t.TempDir() 는 테스트 이름을 담는다)의 같은 낱말까지 세어진다.
+func countLinesAtLevel(logged, level string) int {
+	count := 0
+	for _, line := range strings.Split(logged, "\n") {
+		if strings.HasPrefix(line, level+" ") {
+			count++
+		}
+	}
+	return count
 }
 
 // clock 은 테스트가 옮기는 시계.
