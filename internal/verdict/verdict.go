@@ -160,6 +160,23 @@ func ParseNodeJUnit(document []byte) ([]TestResult, error) {
 	return results, nil
 }
 
+// ParseJVMJUnit 은 JUnit 의 독립 실행 런처가 낸 옛 꼴 XML 을 읽는다(Java · Kotlin — TESTING.md "Java · Kotlin"). 이름 =
+// <최상위 테스트 클래스의 온전한 이름>::<중첩 클래스들(바깥부터)>::<name 그대로> — classname 을 "$" 로 갈라 "::" 로 잇는다.
+// name 의 괄호 · 매개변수의 타입 · [번호] 는 떼지 않는다(떼면 겹쳐 쓴 테스트 메서드가 겹친다). 겹치는 이름은 합치지 않는다(Judge 가 duplicate_tests).
+// 단순화: 최상위 클래스의 이름에 "$" 가 들면 중첩 클래스처럼 읽힌다(옛 꼴 XML 에 중첩을 가르는 다른 표지가 없다) — README 의 한계로 적었다.
+func ParseJVMJUnit(document []byte) ([]TestResult, error) {
+	root, err := readJUnit(document)
+	if err != nil {
+		return nil, err
+	}
+	results := []TestResult{}
+	visitTestCases(root, nil, func(testCase junitTestCase, _ []string) {
+		parts := append(strings.Split(testCase.ClassName, "$"), testCase.Name)
+		results = append(results, resultOf(testCase, strings.Join(parts, "::")))
+	})
+	return results, nil
+}
+
 // failedSuiteWithoutTests 는 suite 와 그 아래의 묶음 가운데 실패했는데 아래에 <testcase> 가 하나도 없는 것이 있는가.
 func failedSuiteWithoutTests(suite junitTestSuite) bool {
 	for _, nested := range suite.Suites {

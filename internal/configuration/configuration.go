@@ -21,6 +21,7 @@ type Configuration struct {
 	Languages        []string // RUNNER_LANGUAGES — 켠 언어(겹침 없음 · 적힌 차례)
 	ImagePython      string   // RUNNER_IMAGE_PYTHON
 	ImageNode        string   // RUNNER_IMAGE_NODE — javascript · typescript 가 함께 쓴다
+	ImageJVM         string   // RUNNER_IMAGE_JVM — java · kotlin 이 함께 쓴다
 	DailyLimit       int      // RUNNER_DAILY_LIMIT — 0 은 끔
 	StateDirectory   string   // RUNNER_STATE_DIR — 하루 수의 기록
 }
@@ -30,6 +31,7 @@ const (
 	DefaultDockerSocket   = "/var/run/docker.sock"
 	DefaultImagePython    = "runner-python:1"
 	DefaultImageNode      = "runner-node:1"
+	DefaultImageJVM       = "runner-jvm:1"
 	DefaultDailyLimit     = 500
 	DefaultStateDirectory = "/var/lib/study-note-runner"
 )
@@ -44,6 +46,7 @@ func Load(lookup func(string) string) (Configuration, error) {
 		ContainerRuntime: lookup("RUNNER_CONTAINER_RUNTIME"),
 		ImagePython:      orDefault(lookup("RUNNER_IMAGE_PYTHON"), DefaultImagePython),
 		ImageNode:        orDefault(lookup("RUNNER_IMAGE_NODE"), DefaultImageNode),
+		ImageJVM:         orDefault(lookup("RUNNER_IMAGE_JVM"), DefaultImageJVM),
 		DailyLimit:       DefaultDailyLimit,
 		StateDirectory:   orDefault(lookup("RUNNER_STATE_DIR"), DefaultStateDirectory),
 	}
@@ -103,7 +106,7 @@ func parseLanguages(raw string) ([]string, error) {
 
 // imageValues 는 이미지 설정의 이름 → 값(기본값을 채운 것).
 func (loaded Configuration) imageValues() map[string]string {
-	return map[string]string{"RUNNER_IMAGE_PYTHON": loaded.ImagePython, "RUNNER_IMAGE_NODE": loaded.ImageNode}
+	return map[string]string{"RUNNER_IMAGE_PYTHON": loaded.ImagePython, "RUNNER_IMAGE_NODE": loaded.ImageNode, "RUNNER_IMAGE_JVM": loaded.ImageJVM}
 }
 
 // Images 는 켠 언어 → 그 언어를 돌리는 이미지. 여기 없는 언어의 요청은 받지 않는다(422 bad_language).
