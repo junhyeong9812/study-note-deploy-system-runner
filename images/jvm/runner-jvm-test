@@ -56,7 +56,8 @@ kotlin)
 esac
 [ "$status" -eq 0 ] || fail_build "컴파일이 종료 코드 $status 로 끝났다" "$status"
 
-java $jvm_options -jar "$junit" execute --disable-banner --disable-ansi-colors --details=tree \
+# 테스트의 JVM 은 단언문을 켠다(-ea) — 없으면 assert 만으로 검사하는 테스트에서 틀린 답이 통과한다(컴파일러의 JVM 에는 필요 없다).
+java $jvm_options -ea -jar "$junit" execute --disable-banner --disable-ansi-colors --details=tree \
 	--include-engine=junit-jupiter --class-path "$test_class_path" --scan-class-path "$classes" --reports-dir "$reports"
 status=$?
 # 표식은 빌드 단계만 남긴다 — 테스트 단계의 코드가 같은 자리에 쓴 것은 지운다.

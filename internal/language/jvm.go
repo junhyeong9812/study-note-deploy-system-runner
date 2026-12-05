@@ -37,8 +37,8 @@ func jvm(name string) Settings {
 		// 묶음의 실패는 테스트의 error 로 결과에 실리지만(실측), 결과에 없는 실패(예: 종료 훅의 Runtime.halt(3))를 잡는 그물로 켠다.
 		ExitCodeLowers: true,
 		Notice: "통과는 결과 파일(JUnit XML)의 테스트 이름이 기대 목록과 정확히 같고 전부 통과이며 테스트 도구가 실패 없이 끝났을 때만이다. " +
-			"러너는 정직한 풀이와 실수를 가르고, 파일로 테스트 도구를 가리는 길(테스트 클래스 이름의 소스 · module-info.java · META-INF · junit-platform.properties)과 실행 중에 테스트 파일을 고치는 길을 막는다. " +
-			"테스트와 풀이가 한 JVM 에서 도는 한, 일부러 결과를 지어내는 코드(결과 파일을 직접 쓰고 JVM 을 끝내기)는 막지 못한다.",
+			"러너는 정직한 풀이와 실수를 가르고, 도구가 저절로 줍는 파일(테스트 클래스 이름의 소스 · module-info.java · META-INF · junit-platform.properties)과 실행 중에 테스트 파일을 고치는 길을 막는다. " +
+			"테스트와 풀이가 한 번에 컴파일되고 한 JVM 에서 도는 한, 테스트와 같은 패키지에 둔 선언으로 star import · 기본 import 의 이름을 가리거나 결과 파일을 직접 쓰고 JVM 을 끝내는 코드는 막지 못한다.",
 		RejectedPaths: jvmRejectedPaths,
 	}
 }
