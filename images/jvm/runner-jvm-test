@@ -11,7 +11,8 @@
 #   javac · 테스트의 힙은 기본(컨테이너의 1/4 = 128MiB). kotlinc 의 힙은 kotlinc 의 기본 -Xmx256M -Xss2m 를 그대로 준다 — JAVA_OPTS 가 있으면 kotlinc 의
 #   스크립트가 기본을 쓰지 않아 128MiB 가 되고 아주 작은 문제도 OutOfMemoryError 다. 키우면 정직한 풀이가 512MiB 에 닿는다(실측 최대 393~421MiB).
 # 소스 목록은 find . 로 만들어 ./ 로 시작한다 — 제출의 경로 조각은 - 로 시작할 수 있다(옵션으로 읽히지 않게).
-#   경로의 글자는 러너가 [A-Za-z0-9._-] 로 묶으므로 공백 · 글롭 문자가 없다(kotlinc 에 낱말로 갈라 넘겨도 된다).
+#   목록은 두 컴파일러 모두 인자 파일(@목록)로 넘긴다 — 명령행에 펼치면 파일이 많을 때 길이 한도에 걸린다.
+#   경로의 글자는 러너가 [A-Za-z0-9._-] 로 묶으므로 공백 · 따옴표가 없다(인자 파일의 한 줄 = 경로 하나).
 set -u
 export JAVA_HOME=/opt/java/openjdk
 export PATH="$JAVA_HOME/bin:$PATH"
@@ -44,7 +45,7 @@ kotlin)
 	find . -type f -name '*.kt' > "$sources"
 	[ -s "$sources" ] || fail_build "컴파일할 .kt 파일이 없다" 1 # 소스 없이 부르면 kotlinc 가 REPL 로 뜬다
 	JAVA_OPTS="-Xmx256M -Xss2m -Dkotlin.colors.enabled=false $jvm_options" /opt/kotlinc/bin/kotlinc -nowarn \
-		-cp "$junit:$kotlin_library/kotlin-test.jar:$kotlin_library/kotlin-test-junit5.jar" -d "$classes" $(cat "$sources")
+		-cp "$junit:$kotlin_library/kotlin-test.jar:$kotlin_library/kotlin-test-junit5.jar" -d "$classes" @"$sources"
 	status=$?
 	test_class_path=$classes:$kotlin_library/kotlin-stdlib.jar:$kotlin_library/kotlin-test.jar:$kotlin_library/kotlin-test-junit5.jar
 	;;
