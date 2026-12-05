@@ -6,7 +6,7 @@
 ## 돌리는 법
 
 ```sh
-go test ./blackbox/... -count=1            # cmd/runner 를 빌드해 띄운다
+go test ./blackbox/... -count=1 -timeout 40m   # cmd/runner 를 빌드해 띄운다(전체 약 13분 — Go 의 기본 상한 10분을 넘는다 · 상한에 걸리면 정리가 돌지 않아 러너가 남는다)
 RUNNER_BIN=/path/to/runner go test ./blackbox/... -count=1   # 이미 만든 실행 파일로
 BLACKBOX_REBUILD_IMAGE=1 go test ./blackbox/...              # 이미지를 다시 만든다(Dockerfile 을 고쳤을 때)
 BLACKBOX_DOCKER_SOCKET=/path/docker.sock …                   # 러너에 RUNNER_DOCKER_SOCKET 으로 넘긴다(비면 러너의 기본)
@@ -525,6 +525,7 @@ ImageNode string   // RUNNER_IMAGE_NODE — 기본 runner-node:1
 - `FROM eclipse-temurin:21-jdk@sha256:db5cc6341a1d7bc40cdb51e1f0d9824f3bb2cc8107d29da421dc4df7d11f05f1`(JDK 21.0.13)
 - `ADD --checksum=sha256:e62b96ac475dbcde8599ea905d088f65d90778f86e259b856a49fa5c4ea256ec https://repo1.maven.org/maven2/org/junit/platform/junit-platform-console-standalone/6.1.3/junit-platform-console-standalone-6.1.3.jar …`(Maven Central 의 sha1 `bb65bef5…` 와 맞음)
 - `ADD --checksum=sha256:eed3e0c994d7588d27f74e80c5623a97118006d78ed2c5bb756af97903815a27 https://github.com/JetBrains/kotlin/releases/download/v2.5.0/kotlin-compiler-2.5.0.zip …`(릴리스의 `.sha256` 과 맞음) → `/opt/kotlinc`
+- 위 두 값은 Dockerfile 에서 `ADD --checksum` 이 아니라 **`RUN sha256sum --check --strict`** 로 확인한다 — buildx 가 없는 옛 빌더는 `ADD --checksum` 을 조용히 무시한다(실측: 틀린 값으로도 빌드가 성공했다). 값이 한 글자라도 다르면 빌드가 실패한다.
 - 사용자 `runner`(uid 10001 · 홈 `/work/tmp`) · `USER 10001` · 고정 명령 `/usr/local/bin/runner-jvm-test`(0555).
 - 스크립트가 알아야 할 것(실측에서 걸린 것): `JAVA_HOME=/opt/java/openjdk` · `PATH` 에 그 `bin` 을 넣는다(러너의 고정 `PATH` 에는 없다 — 없으면 `java: not found`) · kotlinc 에 `-Dkotlin.colors.enabled=false`(없으면 jansi 가 `noexec` 인 `/work/tmp` 에서 네이티브 라이브러리를 올리려다 경고를 낸다) · **`JAVA_OPTS` 를 줄 때 kotlinc 의 기본 `-Xmx256M -Xss2m` 를 함께 준다**(`JAVA_OPTS` 가 있으면 kotlinc 의 스크립트가 기본을 쓰지 않는다 → 힙 128MiB → 모든 Kotlin 이 `build_failed`) · 소스 목록은 `find . -type f -name '*.java'` 처럼 `./` 로 시작하게(제출의 경로 조각은 `-` 로 시작할 수 있다 — 옵션으로 읽히지 않게) · `--scan-class-path` 에 컴파일한 클래스의 자리를 준다(인자 없이 쓰면 클래스 경로의 jar 도 훑는다).
 

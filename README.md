@@ -143,7 +143,7 @@ docker compose up -d --build
 
 ```sh
 go vet ./... && go test ./internal/... ./cmd/... -count=1     # 단위(Docker 없이 — 판정의 표 · 경로 · 거절 · 출력의 끝 · tar · 자정을 넘는 last_hour · 상태 폴더의 잠금 · 하루 파일의 깨진 줄 · 내려가는 기한과 stop_grace_period)
-go test ./blackbox/... -count=1                     # 블랙박스(실제 Docker — 약 7분 + JVM 약 6분 · Node · JVM 의 이미지 runner-node:test · runner-jvm:test 를 처음에 만든다). 목록과 계약은 TESTING.md
+go test ./blackbox/... -count=1 -timeout 40m        # 블랙박스(실제 Docker — 약 7분 + JVM 약 6분 · Node · JVM 의 이미지 runner-node:test · runner-jvm:test 를 처음에 만든다). 목록과 계약은 TESTING.md
 ```
 
 ## 운영에서 볼 것
@@ -152,7 +152,7 @@ go test ./blackbox/... -count=1                     # 블랙박스(실제 Docker
 - **`ERROR … 지우지 못했다`** 와 `/health` 의 `leaked_containers` > 0: 엔진이 컨테이너 · 볼륨을 지우지 못했다. 1분마다의 정리가 7분 뒤 다시 지운다. 줄지 않으면 `docker ps -a --filter label=runner.owner=study-note-runner` 로 본다.
 - `/health` 가 **503 `degraded`**: `engine_reachable: false`(소켓 · 권한 · 엔진이 내려감 — `own_containers` 는 `null` · 모든 실행이 `runner_error`) 또는 `image_present: false`(켠 언어 가운데 이미지가 없는 것이 있다 — `images` 에서 `false` 인 언어의 실행만 `runner_error` 이고 다른 언어는 돈다). 200 `ok` 는 둘 다 참일 때만이다.
 - `/health` 의 `own_containers`: 지금 엔진에 있는 자기 표지(`runner.owner=study-note-runner`)의 컨테이너 수 — 멈춘 것 · 다시 뜨기 전의 고아 포함. 도는 실행이 없는데(`running: 0`) 0 이 아니면 남은 것이 있다(7분 뒤 정리가 지운다).
-- `incomplete` 의 `build_failed`(제출의 타입 오류 — 문제의 baseline 에서 나오면 문제가 깨진 것) · `tool_failed`(결과는 통과인데 Node 가 실패로 끝났다 — 출력의 끝부분에 까닭).
+- `incomplete` 의 `build_failed`(제출의 타입 오류 — 문제의 baseline 에서 나오면 문제가 깨진 것) · `tool_failed`(결과는 통과인데 테스트 도구(Node · JUnit 런처)가 실패로 끝났다 — 출력의 끝부분에 까닭).
 - `runner_error` 의 `reason`: `image_missing` · `engine_error`(엔진의 글이 `detail` 에) · `state_error`(`RUNNER_STATE_DIR` 을 쓰지 못함).
 - `/usage` 의 결과별 수에서 `timeout` · `memory_exceeded` · `runner_error` 가 느는지. `cancelled` 는 요청이 끊긴 실행이다.
 
