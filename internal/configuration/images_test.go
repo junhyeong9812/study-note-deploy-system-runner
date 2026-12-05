@@ -22,6 +22,13 @@ func TestImages_켠_언어마다_그_언어의_이미지_설정의_값(t *testin
 			map[string]string{"javascript": "node-image:9"}},
 		{"typescript 만", map[string]string{"RUNNER_LANGUAGES": "typescript", "RUNNER_IMAGE_NODE": "node-image:9"},
 			map[string]string{"typescript": "node-image:9"}},
+		// P7-2b — RUNNER_IMAGE_JVM 을 java · kotlin 이 함께 쓴다(기본 runner-jvm:1)
+		{"다섯 언어 · 기본 이미지", map[string]string{"RUNNER_LANGUAGES": "python,javascript,typescript,java,kotlin"},
+			map[string]string{"python": "runner-python:1", "javascript": "runner-node:1", "typescript": "runner-node:1", "java": "runner-jvm:1", "kotlin": "runner-jvm:1"}},
+		{"JVM · 설정한 이미지(다른 값과 섞이지 않는다)", map[string]string{"RUNNER_LANGUAGES": "kotlin,java,javascript", "RUNNER_IMAGE_NODE": "node-image:9", "RUNNER_IMAGE_JVM": "jvm-image:3"},
+			map[string]string{"java": "jvm-image:3", "kotlin": "jvm-image:3", "javascript": "node-image:9"}},
+		{"kotlin 만", map[string]string{"RUNNER_LANGUAGES": "kotlin", "RUNNER_IMAGE_JVM": "jvm-image:3"},
+			map[string]string{"kotlin": "jvm-image:3"}},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {

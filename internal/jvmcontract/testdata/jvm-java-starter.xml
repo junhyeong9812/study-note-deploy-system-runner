@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="JUnit Jupiter" tests="6" skipped="0" failures="0" errors="6" time="0.094" hostname="&lt;unknown host&gt;" timestamp="2026-12-05T09:38:39">
+<properties>
+<property name="file.encoding" value="UTF-8"/>
+<property name="file.separator" value="/"/>
+<property name="java.class.path" value="/opt/junit/junit-platform-console-standalone.jar"/>
+<property name="java.class.version" value="65.0"/>
+<property name="java.home" value="/opt/java/openjdk"/>
+<property name="java.io.tmpdir" value="/work/tmp"/>
+<property name="java.library.path" value="/usr/java/packages/lib:/usr/lib64:/lib64:/lib:/usr/lib"/>
+<property name="java.runtime.name" value="OpenJDK Runtime Environment"/>
+<property name="java.runtime.version" value="21.0.13+9-LTS"/>
+<property name="java.specification.name" value="Java Platform API Specification"/>
+<property name="java.specification.vendor" value="Oracle Corporation"/>
+<property name="java.specification.version" value="21"/>
+<property name="java.vendor" value="Eclipse Adoptium"/>
+<property name="java.vendor.url" value="https://adoptium.net/"/>
+<property name="java.vendor.url.bug" value="https://github.com/adoptium/adoptium-support/issues"/>
+<property name="java.vendor.version" value="Temurin-21.0.13+9"/>
+<property name="java.version" value="21.0.13"/>
+<property name="java.version.date" value="2026-10-20"/>
+<property name="java.vm.compressedOopsMode" value="32-bit"/>
+<property name="java.vm.info" value="mixed mode, emulated-client, sharing"/>
+<property name="java.vm.name" value="OpenJDK 64-Bit Server VM"/>
+<property name="java.vm.specification.name" value="Java Virtual Machine Specification"/>
+<property name="java.vm.specification.vendor" value="Oracle Corporation"/>
+<property name="java.vm.specification.version" value="21"/>
+<property name="java.vm.vendor" value="Eclipse Adoptium"/>
+<property name="java.vm.version" value="21.0.13+9-LTS"/>
+<property name="jdk.debug" value="release"/>
+<property name="junit.docs.version" value="6.1.3"/>
+<property name="line.separator" value="&#10;"/>
+<property name="native.encoding" value="UTF-8"/>
+<property name="os.arch" value="amd64"/>
+<property name="os.name" value="Linux"/>
+<property name="os.version" value="7.0.0-43-generic"/>
+<property name="path.separator" value=":"/>
+<property name="stderr.encoding" value="UTF-8"/>
+<property name="stdout.encoding" value="UTF-8"/>
+<property name="sun.arch.data.model" value="64"/>
+<property name="sun.boot.library.path" value="/opt/java/openjdk/lib"/>
+<property name="sun.cpu.endian" value="little"/>
+<property name="sun.io.unicode.encoding" value="UnicodeLittle"/>
+<property name="sun.java.command" value="/opt/junit/junit-platform-console-standalone.jar execute --disable-banner --disable-ansi-colors --details=tree --include-engine=junit-jupiter --class-path /work/tmp/classes --scan-class-path /work/tmp/classes --reports-dir /work/tmp/reports"/>
+<property name="sun.java.launcher" value="SUN_STANDARD"/>
+<property name="sun.jnu.encoding" value="UTF-8"/>
+<property name="sun.management.compiler" value="HotSpot 64-Bit Tiered Compilers"/>
+<property name="user.country" value="US"/>
+<property name="user.dir" value="/work/src"/>
+<property name="user.home" value="/work/tmp"/>
+<property name="user.language" value="en"/>
+<property name="user.name" value="runner"/>
+<property name="user.timezone" value="Etc/UTC"/>
+</properties>
+<testcase name="clampInside()" classname="MathUtilTest" time="0.034">
+<error type="java.lang.UnsupportedOperationException"><![CDATA[java.lang.UnsupportedOperationException
+	at MathUtil.clamp(MathUtil.java:3)
+	at MathUtilTest.clampInside(MathUtilTest.java:5)
+]]></error>
+<system-out><![CDATA[
+unique-id: [engine:junit-jupiter]/[class:MathUtilTest]/[method:clampInside()]
+display-name: JUnit Jupiter > MathUtilTest > clampInside()
+]]></system-out>
+</testcase>
+<testcase name="clampHigh()" classname="MathUtilTest" time="0.006">
+<error type="java.lang.UnsupportedOperationException"><![CDATA[java.lang.UnsupportedOperationException
+	at MathUtil.clamp(MathUtil.java:3)
+	at MathUtilTest.clampHigh(MathUtilTest.java:7)
+]]></error>
+<system-out><![CDATA[
+unique-id: [engine:junit-jupiter]/[class:MathUtilTest]/[method:clampHigh()]
+display-name: JUnit Jupiter > MathUtilTest > clampHigh()
+]]></system-out>
+</testcase>
+<testcase name="evensNegative()" classname="MathUtilTest" time="0.002">
+<error type="java.lang.UnsupportedOperationException"><![CDATA[java.lang.UnsupportedOperationException
+	at MathUtil.sumOfEvens(MathUtil.java:4)
+	at MathUtilTest.evensNegative(MathUtilTest.java:10)
+]]></error>
+<system-out><![CDATA[
+unique-id: [engine:junit-jupiter]/[class:MathUtilTest]/[method:evensNegative()]
+display-name: JUnit Jupiter > MathUtilTest > evensNegative()
+]]></system-out>
+</testcase>
+<testcase name="evensMixed()" classname="MathUtilTest" time="0.001">
+<error type="java.lang.UnsupportedOperationException"><![CDATA[java.lang.UnsupportedOperationException
+	at MathUtil.sumOfEvens(MathUtil.java:4)
+	at MathUtilTest.evensMixed(MathUtilTest.java:9)
+]]></error>
+<system-out><![CDATA[
+unique-id: [engine:junit-jupiter]/[class:MathUtilTest]/[method:evensMixed()]
+display-name: JUnit Jupiter > MathUtilTest > evensMixed()
+]]></system-out>
+</testcase>
+<testcase name="evensEmpty()" classname="MathUtilTest" time="0.001">
+<error type="java.lang.UnsupportedOperationException"><![CDATA[java.lang.UnsupportedOperationException
+	at MathUtil.sumOfEvens(MathUtil.java:4)
+	at MathUtilTest.evensEmpty(MathUtilTest.java:8)
+]]></error>
+<system-out><![CDATA[
+unique-id: [engine:junit-jupiter]/[class:MathUtilTest]/[method:evensEmpty()]
+display-name: JUnit Jupiter > MathUtilTest > evensEmpty()
+]]></system-out>
+</testcase>
+<testcase name="clampLow()" classname="MathUtilTest" time="0.002">
+<error type="java.lang.UnsupportedOperationException"><![CDATA[java.lang.UnsupportedOperationException
+	at MathUtil.clamp(MathUtil.java:3)
+	at MathUtilTest.clampLow(MathUtilTest.java:6)
+]]></error>
+<system-out><![CDATA[
+unique-id: [engine:junit-jupiter]/[class:MathUtilTest]/[method:clampLow()]
+display-name: JUnit Jupiter > MathUtilTest > clampLow()
+]]></system-out>
+</testcase>
+<system-out><![CDATA[
+unique-id: [engine:junit-jupiter]
+display-name: JUnit Jupiter
+]]></system-out>
+</testsuite>

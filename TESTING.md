@@ -1,6 +1,6 @@
 # TESTING — 러너의 블랙박스 테스트
 
-기준: 명세 `docs/cross-cutting/plans/2026-11-27/design-practice-lab/requirement-spec.md`(커밋 `efe58f1`) §2 · §5 · §13 · §14 · §15 + **§16(리뷰 1차의 반영 — 앞 절과 어긋나면 §16 이 우선 · 12-01 에 테스트 15개를 더함)** + **§17(리뷰 2차의 반영 — 앞 절보다 우선 · 12-01 에 테스트 7개를 더함)** + **§26 · §27 · §28(언어를 더하는 틀과 JavaScript · TypeScript — §28 > §27 > §26 · 12-04 — 아래 "언어를 더하는 틀")**.
+기준: 명세 `docs/cross-cutting/plans/2026-11-27/design-practice-lab/requirement-spec.md`(커밋 `efe58f1`) §2 · §5 · §13 · §14 · §15 + **§16(리뷰 1차의 반영 — 앞 절과 어긋나면 §16 이 우선 · 12-01 에 테스트 15개를 더함)** + **§17(리뷰 2차의 반영 — 앞 절보다 우선 · 12-01 에 테스트 7개를 더함)** + **§26 · §27 · §28(언어를 더하는 틀과 JavaScript · TypeScript — §28 > §27 > §26 · 12-04 — 아래 "언어를 더하는 틀")** + **P7-2b(Java · Kotlin — 12-05 · 메인이 정한 계약 1~8 — 아래 "Java · Kotlin")**.
 테스트는 러너를 **HTTP 로만** 본다(그리고 격리 · 뒷정리는 실제 Docker 로 센다). 구현을 보지 않고 명세에서 썼다.
 
 ## 돌리는 법
@@ -15,6 +15,7 @@ BLACKBOX_DOCKER_SOCKET=/path/docker.sock …                   # 러너에 RUNNE
 - 필요한 것: Go 1.23+, 실제 Docker(cgroup v2). **Docker 가 없으면 건너뛰지 않고 실패한다.**
 - `TestMain`: ① `docker version` ② 이미지 `runner-python:test` 를 `images/python` 에서 만든다(있으면 다시 쓴다) ③ `RUNNER_BIN` 이 없으면 `go build ./cmd/runner` ④ 끝나면 러너를 내리고 **러너의 표지(`runner.owner=study-note-runner`)가 붙은 컨테이너가 0** 인지, **테스트 동안 생긴 볼륨이 없는지** 본다(남았으면 실패).
 - Node 의 테스트(`node_*_test.go`)는 이미지 `runner-node:test` 를 `images/node` 에서 **처음 부를 때** 만든다(있으면 다시 쓴다 · `BLACKBOX_REBUILD_IMAGE` 도 같다). TestMain 이 아니라서 `images/node` 가 없거나 만들기가 실패해도 Python 의 테스트는 그대로 돌고 Node 의 테스트만 그 까닭으로 실패한다.
+- JVM 의 테스트(`jvm_*_test.go`)도 같다 — 이미지 `runner-jvm:test` 를 `images/jvm` 에서 처음 부를 때 만든다(JDK · JUnit · kotlinc 를 받아 온다 — 처음 한 번 몇 분). `images/jvm` 이 없으면 JVM 의 테스트만 실패한다(`jvm_languages_test.go` 는 이미지 없이 돈다).
 - 러너가 "떴다" = `/health` 가 **200 이나 503** 으로 답한다(§16: 엔진에 닿지 못하거나 이미지가 없으면 503 `degraded` — 그래도 떠 있다).
 - 러너는 `127.0.0.1:<빈 포트>` 에 §15 의 환경 변수로 띄운다: `RUNNER_ADDR` · `RUNNER_SECRET` · `RUNNER_SETTINGS_SECRET` · `RUNNER_IMAGE_PYTHON=runner-python:test` · `RUNNER_STATE_DIR=<임시>` · `RUNNER_DAILY_LIMIT=0`(끔) + 호스트 쪽 표지 `BLACKBOX_CANARY`(컨테이너로 새는지 본다). 대부분의 테스트는 공유 러너 하나를 쓰고, 상한 · 정리 · 이미지 없음 · 런타임 · 사용량 · 끝없는 출력 시험은 테스트마다 따로 띄운다.
 - 테스트는 차례로 돈다(`t.Parallel` 없음 — 러너는 동시에 하나만 돌린다).
@@ -498,6 +499,129 @@ ImageNode string   // RUNNER_IMAGE_NODE — 기본 runner-node:1
 - 테스트 이름의 `<파일>` 에서 `file` 속성이 없거나 실행 폴더 밖인 경우(node 26 은 늘 `/work/src/…` 를 준다).
 - 사용량(`/usage`)에 Node 의 실행이 세어지는지(뜻이 무변경이라 새 테스트를 쓰지 않았다).
 
+## Java · Kotlin (P7-2b · 12-05)
+
+명세 §26 · §27 · §28 의 언어 조각 "Java · Kotlin" 과 메인이 정한 계약 1~8(P7-2b 의 지시). JavaScript · TypeScript 의 절(위)과 같은 꼴이다. **Python · Node 의 테스트는 뜻을 바꾸지 않았다** — 계약이 바뀐 세 곳(`"java"` 가 "모르는 이름"의 예로 쓰였다: `internal/language/settings_test.go` · `internal/submission/language_rejection_test.go` · `internal/configuration/languages_test.go`)에서 `"java"` 를 아직 모르는 이름(`go` · `Java` · `jvm` …)으로 바꾸고 JVM 의 줄을 더했다.
+
+### 정한 것 (구현 워커는 이 표를 계약으로 읽는다)
+
+| 무엇 | 정한 것 | 근거 |
+|---|---|---|
+| 켜는 언어 · 이미지 | `RUNNER_LANGUAGES` 의 이름 `java` · `kotlin`(대소문자 그대로). 둘이 이미지 하나를 쓴다 — **`RUNNER_IMAGE_JVM`(기본 `runner-jvm:1`)**. Node 의 `RUNNER_IMAGE_NODE` 와 같은 규칙: `/health` 의 `images` 에 켠 언어마다 · 켠 언어의 값에 공백이 들면 뜨지 않는다(켜지 않았으면 보지 않는다) · `/runs` 는 요청한 언어의 이미지만 본다 | 계약 1 · §26 "이미지 하나(`images/jvm`)" |
+| 고정 명령 | 이미지 안의 스크립트 `runner-jvm-test <java\|kotlin>`(언어 설정의 `Command` — 문제가 바꾸지 못한다). ① 컴파일: `java` = `javac -proc:none` 으로 실행 폴더의 `*.java` 전부 · `kotlin` = `kotlinc` 로 `*.kt` 전부(다른 확장자의 소스는 컴파일하지 않는다). 0 이 아닌 코드로 끝나면 표식 **`/work/tmp/build-failed`** 를 남기고 테스트로 가지 않는다(언어 설정의 `BuildFailedMarker` 와 같은 자리). ② JUnit 의 독립 실행 런처(`execute --include-engine=junit-jupiter --scan-class-path <컴파일한 클래스의 자리>`)가 Jupiter 테스트만 돌리고 옛 꼴 XML `TEST-junit-jupiter.xml` 을 `/work/tmp` 아래에 쓴다(언어 설정의 `ResultPath`). 테스트 뒤에는 표식을 지운다(Node 와 같다). 테스트가 쓸 수 있는 것은 JDK · JUnit Jupiter(params 포함) · (kotlin) kotlin-stdlib · kotlin-test(-junit5) 뿐 — 실행 폴더는 클래스 경로에 넣지 않는다 | 계약 2 · §27 "빌드 실패의 증거" |
+| 테스트 이름 | **`<최상위 테스트 클래스의 온전한 이름>::<중첩 클래스들>::<테스트 이름>`** — 옛 꼴 XML 의 `<testcase>` 에서 `classname` 을 `$` 로 갈라 첫 조각(패키지를 포함한 최상위 클래스)을 묶음으로, 나머지 조각을 중첩 클래스로(바깥부터) 잇고, `name` 을 **그대로**(괄호 · 매개변수의 단순 타입 이름 · `[번호]` 포함) 붙인다. 예: `MathUtilTest::clampInside()` · `shapes.ShapesTest::Inner::Deeper::works()` · `shapes.ShapesTest::same(TestInfo)` · `shapes.ShapesTest::valued(int)[1]` · `shapes.ShapesTest::csv(String, int)[2]` · `shapes.ShapesTest::repeated()[1]` · `shapes.ShapesTest::factory()[3][1]`(동적 묶음 안) · Kotlin 의 백틱 이름 `shapes.ShapesTest::with spaces()`. `@DisplayName` 은 쓰지 않는다(옛 꼴 XML 의 `name` 에 나오지 않는다). 처음 `::` 앞이 최상위 테스트 클래스 — 화면이 그것으로 묶는다 | 계약 3 · §27 · 실측(아래) |
+| 결과 읽기 | `<testcase>` 를 어느 깊이에서든 읽는다(뿌리가 `<testsuite>` 든 `<testsuites>` 든). 바깥 `<testsuite>` 의 `<system-out>`(엔진의 ID)은 보지 않는다. 결과 · 건너뜀의 낱말은 Python · Node 와 같다(`<failure>` → failed · `<error>` → error · `<skipped>`(`@Disabled` · 가정 실패 · 클래스의 `@Disabled` · kotlin.test 의 `@Ignore`) → skipped). 수(`tests=`)의 대조는 쓰지 않는다(§27). 겹치는 이름은 합치지 않는다 → `duplicate_tests` | §27 · 실측 |
+| 빌드 실패 | 컴파일 오류 → `incomplete` · `build_failed` · `output` 에 컴파일러의 글(`error: incompatible types: String cannot be converted to int` · `error: return type mismatch: expected 'Int', actual 'String'.`). 차례는 Node 와 같다(시간 초과 → 메모리 초과 → 표식이 있고 결과 파일이 없으면 build_failed → …) | §27 |
+| 컴파일러의 힙 | **JVM 은 힙에 늘 상한이 있다** — 컴파일러가 제 힙을 다 쓰면 `OutOfMemoryError` 로 스스로 끝나고(실측: javac 종료 코드 3 · kotlinc 137 · 둘 다 `OOMKilled=false`) 표식이 남으므로 **`build_failed`**, 출력에 `OutOfMemoryError`. §28 의 "컴파일러의 힙에 따로 상한을 두지 않는다"는 Node(V8)의 것이고 JVM 은 이 줄의 예외다. 컨테이너의 상한(512MiB)에 걸려 죽은 것(`OOMKilled`)은 `memory_exceeded` 그대로 | 계약 6 · 실측 |
+| 테스트의 힙 | 테스트가 JVM 의 힙을 다 쓰면 JUnit 이 `OutOfMemoryError` 를 테스트의 실패로 적지 않고 되던져 런처가 **결과 파일 없이** 1 로 끝난다(실측) → **`incomplete` · `no_result`** · 출력에 `OutOfMemoryError`. 힙 밖(네이티브)의 메모리로 컨테이너의 상한에 닿으면 `memory_exceeded` | 실측 — 메인이 정하지 않은 세부(아래 "정한 세부") |
+| 종료 코드 | `java` · `kotlin` 은 **종료 코드를 본다**(`ExitCodeLowers` 참) — 결과가 전부 통과이고 기대 목록과 맞는데 고정 명령의 종료 코드가 0 이 아니면(모름 -1 포함) `incomplete` · `tool_failed`. 낮추는 데에만 쓴다 | 계약 4 · 실측(아래) |
+| 거절 | **`java` · `kotlin` 같은 규칙**: 마지막 조각이 `module-info.java` · `junit-platform.properties`(어느 깊이든) · 조각 하나가 `META-INF`(어느 깊이든 · 대소문자 그대로) · **마지막 조각이 `.java` · `.kt` 이고 확장자를 뗀 이름이 `Test` 로 시작하거나 `Test` · `Tests` 로 끝나는 것**(JUnit 의 기본 클래스 이름 무늬 `^(Test.*\|.+[.$]Test.*\|.*Tests?)$` 를 파일 이름에 댄 것 · 대소문자 그대로) → 422 `rejected`. 테스트 파일과 같은 경로여도 거절이 먼저다(테스트 파일은 무늬의 이름이다). 무늬가 아닌 테스트 쪽 도우미(`Fixtures.java`)와 같은 경로는 덮어쓰기(`overwritten_paths`). 이웃 이름(`Contest.java` · `Latest.kt` · `Attest.java` · `testUtil.java` · `MyTester.java` · `TESTS.java` · 폴더 `tests/` · `docs/meta-inf/` · `FooTest.txt` · `package-info.java` · `module-info.java.txt`)은 거절하지 않는다. **언어마다 제 규칙만**(Python · Node 의 규칙은 JVM 에, JVM 의 규칙은 Python · Node 에 걸리지 않는다) | 계약 5 · §26 거절 목록 · JUnit 의 `ClassNameFilter.STANDARD_INCLUDE_PATTERN` |
+| JVM 옵션 · 자원 | 자원 상한은 모든 언어가 같다(512MiB · CPU 1.0 · pids 128 · 작업 자리 tmpfs 64MiB · 읽기 전용 루트 · `noexec`). 이미지가 JVM 옵션을 고정한다: C1(`-XX:TieredStopAtLevel=1`) · `-Djava.io.tmpdir=/work/tmp`(JVM 은 `TMPDIR` 을 보지 않는다 — 없으면 `File.createTempFile` 이 읽기 전용 `/tmp` 에서 실패) · `-XX:-UsePerfData` · kotlinc 의 힙은 kotlinc 의 기본 `-Xmx256M`(아래 "실측" — 128MiB 로는 아주 작은 문제도 컴파일하지 못한다). javac · 테스트의 JVM 의 힙은 기본(컨테이너의 1/4 = 128MiB) | 계약 6 · 실측 |
+
+### 이미지 `images/jvm` (테스트의 전제 — 구현 워커가 만든다)
+
+블랙박스는 `runner-jvm:test` 를 `images/jvm` 에서 만든다(운영은 `docker build -t runner-jvm:1 images/jvm`). 테스트 워커가 실측에 쓴 후보(넘기지 않음 — 이 판으로 아래의 실측과 참조 구현의 블랙박스가 돌았다):
+
+- `FROM eclipse-temurin:21-jdk@sha256:db5cc6341a1d7bc40cdb51e1f0d9824f3bb2cc8107d29da421dc4df7d11f05f1`(JDK 21.0.13)
+- `ADD --checksum=sha256:e62b96ac475dbcde8599ea905d088f65d90778f86e259b856a49fa5c4ea256ec https://repo1.maven.org/maven2/org/junit/platform/junit-platform-console-standalone/6.1.3/junit-platform-console-standalone-6.1.3.jar …`(Maven Central 의 sha1 `bb65bef5…` 와 맞음)
+- `ADD --checksum=sha256:eed3e0c994d7588d27f74e80c5623a97118006d78ed2c5bb756af97903815a27 https://github.com/JetBrains/kotlin/releases/download/v2.5.0/kotlin-compiler-2.5.0.zip …`(릴리스의 `.sha256` 과 맞음) → `/opt/kotlinc`
+- 사용자 `runner`(uid 10001 · 홈 `/work/tmp`) · `USER 10001` · 고정 명령 `/usr/local/bin/runner-jvm-test`(0555).
+- 스크립트가 알아야 할 것(실측에서 걸린 것): `JAVA_HOME=/opt/java/openjdk` · `PATH` 에 그 `bin` 을 넣는다(러너의 고정 `PATH` 에는 없다 — 없으면 `java: not found`) · kotlinc 에 `-Dkotlin.colors.enabled=false`(없으면 jansi 가 `noexec` 인 `/work/tmp` 에서 네이티브 라이브러리를 올리려다 경고를 낸다) · **`JAVA_OPTS` 를 줄 때 kotlinc 의 기본 `-Xmx256M -Xss2m` 를 함께 준다**(`JAVA_OPTS` 가 있으면 kotlinc 의 스크립트가 기본을 쓰지 않는다 → 힙 128MiB → 모든 Kotlin 이 `build_failed`) · 소스 목록은 `find . -type f -name '*.java'` 처럼 `./` 로 시작하게(제출의 경로 조각은 `-` 로 시작할 수 있다 — 옵션으로 읽히지 않게) · `--scan-class-path` 에 컴파일한 클래스의 자리를 준다(인자 없이 쓰면 클래스 경로의 jar 도 훑는다).
+
+### 단위 테스트가 기대는 서명 (구현 워커가 맞춘다)
+
+```go
+// internal/verdict
+func ParseJVMJUnit(document []byte) ([]TestResult, error) // JVM 의 이름 꼴(위 표) · 깨진 XML 은 오류 · 겹치는 이름은 그대로(Judge 가 duplicate_tests)
+
+// internal/configuration — Configuration 에 칸 하나
+ImageJVM string // RUNNER_IMAGE_JVM — 기본 runner-jvm:1 · java · kotlin 이 함께 쓴다(Images() 에도)
+
+// internal/language — Lookup("java") · Lookup("kotlin"):
+//   ImageVariable "RUNNER_IMAGE_JVM" · ExitCodeLowers true · BuildFailedMarker "/work/tmp/build-failed" ·
+//   ReadResult = verdict.ParseJVMJUnit · ResultPath = /work/tmp/ 아래의 .xml · Environment 에 HOME=/work/tmp · TMPDIR=/work/tmp(RUNNER_ 없음) ·
+//   Command · Notice · RejectedPaths 가 비지 않음
+```
+
+새 서명을 쓰는 테스트는 `internal/jvmcontract/`(테스트 파일만 있는 폴더)에 두었다 — `internal/languagecontract`(Node — 지금 컴파일되고 통과한다)와 섞으면 그 테스트까지 컴파일에 실패하기 때문이다. 구현이 끝나면 각 패키지로 옮겨도 된다.
+
+### 테스트 목록
+
+**단위(Docker 없이)**
+
+| 파일 | 테스트 | 계약 | 구현 전 |
+|---|---|---|---|
+| `internal/jvmcontract/jvm_junit_test.go` | `TestParseJVMJUnit_이름은_클래스와_중첩_클래스와_테스트를_잇는다_Java`(실제 결과 25건 — 이름 · 결과 · 글 · 시간) · `…_Kotlin`(14건) · `…처음_구분자_앞은_최상위_테스트_클래스다` · `…메시지_없는_예외도_글에_예외의_이름이_든다` · `…Kotlin의_모범_답안은_passed` · `…겹치는_이름은_합치지_않고_duplicate_tests` · `…묶음의_실패는_테스트의_error로_실린다` · `…뿌리와_깊이와_상관없이_testcase를_모두_읽는다`(3가지) · `…깨진_XML은_오류` | 이름 · 결과 읽기 | 컴파일 안 됨 |
+| `internal/jvmcontract/conclude_test.go` | `TestConclude_JVM의_끝의_차례`(java · kotlin × 12 — 종료 코드 · 빌드 실패 · 컴파일러의 힙 · 테스트의 힙 · `System.exit`) · `TestLookup_JVM의_읽는_법은_클래스의_이름_꼴`(대조: Python 의 읽는 법은 그대로) · `TestLookup_JVM_언어_설정의_값` | 끝의 차례 · 언어 설정 | 컴파일 안 됨 |
+| `internal/jvmcontract/configuration_test.go` | `TestLoad_RUNNER_IMAGE_JVM의_기본은_runner_jvm_1이고_설정하지_않으면_python만` · `TestLoad_java와_kotlin을_켜고_RUNNER_IMAGE_JVM을_읽는다` | 켜는 언어 · 이미지 | 컴파일 안 됨 |
+| `internal/submission/jvm_rejection_test.go` | `TestParse_java와_kotlin을_받는다` · `TestRejectedPaths_JVM은_도구가_줍는_파일과_테스트_이름의_소스를_거절한다`(java · kotlin — 거절 12 · 이웃 · 다른 언어의 규칙 24) | 거절(JVM) | 빨강 |
+| | `TestRejectedPaths_Python과_Node에는_JVM의_규칙이_걸리지_않는다`(python · javascript · typescript) | Python · Node 그대로 | 초록(특성) |
+| 더한 줄(기존 파일) | `internal/language/settings_test.go`(java · kotlin 의 줄) · `internal/configuration/images_test.go`(셋) · `internal/configuration/languages_test.go`(맞는 값 다섯 · 틀린 값 셋 · 이미지 설정 넷) | 계약 1 | 빨강(대조 줄은 초록) |
+
+`internal/jvmcontract/testdata/jvm-*.xml` 은 모두 후보 이미지의 런처가 러너의 상한 그대로 낸 **실제 결과**다(2026-12-05): `jvm-java-shapes`(이름의 꼴 · 실패 · 오류 · 건너뜀 · 묶음의 실패) · `jvm-kotlin-shapes` · `jvm-java-starter` · `jvm-kotlin-solution` · `jvm-overload-collision`(`same(a.Type)` · `same(b.Type)` · `Weird$Test`) · `jvm-shutdown-halt`(전부 통과 · 종료 코드 3) · `jvm-afterall-nested` · `jvm-factory-throws-late`.
+
+**블랙박스(실제 Docker)**
+
+| 파일 | 테스트 | 계약 | 이미지 |
+|---|---|---|---|
+| `jvm_languages_test.go` | `TestJVMLanguages_설정_없이_뜨면_java와_kotlin은_422_bad_language` · `TestJVMLanguages_켠_언어만_받는다`(java 만 켜면 kotlin 은 422) · `TestJVMHealth_켠_언어마다_이미지를_보이고_JVM의_이미지가_없어도_Python은_채점된다`(`images` · 503 · `image_missing` · 실행 줄의 `language=`) · `TestJVMStartup_켠_JVM의_이미지_설정에_공백이_들면_뜨지_않는다`(둘 + 대조 둘 — 다섯 언어의 `images`) | 계약 1 | 필요 없음 |
+| `jvm_judge_test.go` | `TestJVM_모범_답안은_passed_시작_코드는_failed이고_이름은_클래스와_테스트다`(java · kotlin) | 이름 · 판정 · 응답의 꼴 | `runner-jvm:test` |
+| | `TestJVM_이름은_한_실행_안에서_겹치지_않고_한_건도_빠지지_않는다`(java 16건 · kotlin 7건) | 이름(계약 3) | 〃 |
+| | `TestJVM_컴파일_오류는_build_failed이고_컴파일러의_글이_보인다`(java · kotlin × judge · baseline) | 빌드 실패 | 〃 |
+| | `TestJVM_컴파일러가_힙을_다_쓰면_build_failed이고_OutOfMemoryError가_보인다`(java · kotlin — 상수 문자열 접기) | 계약 6 | 〃 |
+| | `TestJVM_결과는_전부_통과인데_도구가_실패로_끝나면_tool_failed`(java · kotlin × judge · baseline — 종료 훅의 `halt(3)`) | 계약 4 | 〃 |
+| | `TestJVM_속이는_제출은_passed가_되지_않는다`(대조 · `System.exit(0)` · `halt(0)` · Assertions 가리기 → failed · 무늬 밖 파일의 테스트 클래스 → `unexpected_tests` · Kotlin `exitProcess(0)` · `kotlin.test` 가리기 → `build_failed` · `@file:JvmName` → `build_failed`) | 계약 5 | 〃 |
+| | `TestJVM_거절하는_제출_파일은_rejected와_그_경로를_내고_컨테이너를_띄우지_않는다`(13가지) · `TestJVM_이웃_이름과_다른_언어의_규칙은_거절하지_않는다` · `TestJVM_테스트_쪽_도우미와_같은_경로의_제출은_문제의_것으로_덮인다` | 계약 5 | 〃 |
+| | `TestJVM_실행_줄에_language를_싣는다`(java · kotlin) | 로그 | 〃 |
+| `jvm_isolation_test.go` | `TestJVMIsolation_네트워크로_나갈_수_없다` · `…쓸_수_있는_곳은_work_tmp뿐이고_그곳에서_실행할_수_없다`(`noexec` · `java.io.tmpdir`) · `…uid_권한_환경_변수_자원_상한이_계약대로다` · `…프로세스를_끝없이_만들_수_없다` · `…끝나지_않으면_시간_상한에서_죽이고_timeout` · `…힙_밖의_메모리를_다_쓰면_memory_exceeded` · `…테스트가_힙을_다_쓰면_no_result이고_OutOfMemoryError가_보인다` | 격리(계약 6) | 〃 |
+
+- JVM 의 테스트는 테스트마다 `python,java,kotlin` 을 켠 러너를 따로 띄운다(`jvmRunner`). Kotlin 요청은 `time_limit_seconds: 45`(문제의 상한)로 보낸다.
+- testdata(`blackbox/testdata/jvm/`): `java` · `kotlin`(p7-probe 의 작은 문제 — `clamp` · `sumOfEvens` · 테스트 클래스 `MathUtilTest`) · `java-names` · `kotlin-names`(모두 통과하는 이름의 꼴) · `*-build-error` · `*-build-oom` · `halt-hook/{java,kotlin}` · `cheats/*` · `iso/*`(Python · Node 의 탐침을 JUnit 으로 옮긴 것 + `java.io.tmpdir` · 힙 · 네이티브 메모리).
+- 시험 전에 testdata 를 모두 후보 이미지 · 러너의 상한 그대로 돌려 기대한 결과를 보았다(이름 · 탐침 모두 통과 · 속이는 제출 · 컴파일 오류 · 힙).
+
+### 실측 (2026-12-05 · 이 PC — Docker 29.1.3 · runc · 24 CPU · 러너의 상한 그대로: 512MiB · swap 0 · CPU 1.0 · pids 128 · 작업 자리 tmpfs 64MiB `nosuid,nodev,noexec` · 읽기 전용 루트 · uid 10001 · 네트워크 없음 · 후보 이미지)
+
+- **이름(계약 3)**: 옛 꼴 XML 의 `classname` 은 중첩이 `shapes.ShapesTest$Inner$Deeper` · `name` 은 `plain()` · `same(TestInfo)`(겹쳐 쓴 메서드는 매개변수의 **단순** 타입 이름) · `valued(int)[1]` · `csv(String, int)[2]`(`@ParameterizedTest(name=…)` 을 바꿔도 그대로) · `repeated()[1]` · `factory()[1]` · `factory()[3][1]`(동적 묶음 안) · `@DisplayName` 은 나오지 않는다(`<system-out>` 의 `display-name:` 에만). 괄호를 떼면 `same()` 과 `same(TestInfo)` 가 겹친다 — 그래서 떼지 않는다. **겹칠 수 있는 꼴**: 단순 타입 이름이 같은 겹쳐 쓴 메서드(`same(a.Type)` · `same(b.Type)` → 둘 다 `same(Type)`) — `duplicate_tests` 로 드러난다(조용히 빠지지 않는다). 같은 이진 이름의 두 클래스는 컴파일러가 막는다(javac · kotlinc `duplicate JVM class name`).
+- **조용히 빠지지 않는가**: `@BeforeAll` · `@AfterAll`(바깥 클래스 · `@Nested` 안) · 생성자 · static 초기화 · `@TestFactory` 가 던짐(곧바로 · 동적 테스트를 낸 뒤) · 비어 있는 `@ValueSource` · 발견의 치명적 문제(`@BeforeAll` 이 static 이 아님)는 **모두 그 아래 테스트의 `<error>` 로 실렸다**(런처는 1). 결과에 실리지 않는 것: `private` · 값을 돌려주는 `@Test`(런처가 WARNING 만 내고 돌리지 않는다 — 종료 코드 0) · 무늬 밖 이름의 테스트 클래스(0개 · 종료 코드 0 → `no_tests`).
+- **종료 코드(계약 4) — 결과는 전부 통과인데 런처가 0 이 아닌 경우**: 찾은 것은 **종료 훅에서 `Runtime.halt(3)`** 하나(결과 온전 · 종료 코드 3). 그 밖: `@AfterAll` 이 던짐 → 결과에 error(낮출 것이 없다) · 테스트 뒤의 `System.exit(0)`(`@AfterAll` 안 · 마지막 테스트 안) · static 초기화의 `System.exit(0)` · `Runtime.halt(0)` → 결과 파일 없음 · 종료 코드 0(`no_result`) · 데몬 아닌 스레드의 처리되지 않은 예외 · 살아 있는 데몬 아닌 스레드 → 결과 통과 · 종료 코드 0(런처가 `System.exit` 로 끝낸다 — 낮추지 않는다).
+- **거짓 `tool_failed`**: 올바른 답을 러너의 상한 그대로 **Java 30번 · Kotlin 20번** — 모두 종료 코드 0 · 결과 있음 · 전부 통과 · OOM 없음(Java 3.2~3.5초 · 최대 메모리 54MiB / Kotlin 11.3~12.4초 · 최대 398MiB). 켜는 것이 틀렸다고 볼 근거는 찾지 못했다.
+- **속이는 제출(계약 5)**: `System.exit(0)` · `Runtime.halt(0)`(Java static 초기화) · `exitProcess(0)`(Kotlin 최상위 값) → 결과 없음 · 종료 코드 0. 결과 파일을 직접 쓰고 `halt(0)`(p7-probe 의 `java-cheat-forge`) → 지어낸 결과가 온전히 읽힌다(**passed** — 받아들인 한계). `org/junit/jupiter/api/Assertions.java` 를 제출 → javac 는 제출의 것으로 컴파일하지만 실행 때 런처의 클래스 로더(부모 먼저)가 진짜를 쓴다 → 단언이 돈다(`failed`). `module-info.java`(`requires org.junit.jupiter.api`) → javac `module not found` 로 컴파일 실패(거절이 먼저다). `package kotlin.test` → kotlinc `only the Kotlin standard library is allowed to use the 'kotlin' package`. `@file:JvmName("MathUtilTest")` → kotlinc `duplicate JVM class name`. 무늬 밖 파일(`Helper.java`) 안의 `class SneakyTest { @Test … }` → 테스트로 돈다(7개 — judge 의 `unexpected_tests`).
+- **힙(계약 6)**: 상수 문자열을 30번 겹쳐 잇는 제출 — javac 2.1초 만에 `OutOfMemoryError: Java heap space` · 종료 코드 3 · 최대 메모리 142MiB · `OOMKilled=false` / kotlinc 7.8초 · 137 · 360MiB · `OOMKilled=false` → 표식이 남는다. 테스트에서 `long[]` 을 끝없이 → JUnit 이 `OutOfMemoryError` 를 되던져 결과 없음 · 종료 코드 1 · 155MiB. `Unsafe.allocateMemory` 로 1.5GiB → `OOMKilled=true` · 137. kotlinc 의 힙을 128MiB 로 주면 **작은 문제도** 2초 만에 `OutOfMemoryError`(최대 147MiB) — 256MiB(기본)이어야 한다.
+- **시간 · 메모리(계약 8)** — C1 · 같은 상한 · 셋씩 돌림:
+
+| 문제 | Java | Kotlin |
+|---|---|---|
+| 작은 문제(파일 1 · 테스트 6) | 3.2~3.5초 · 최대 54MiB | 11.3~12.4초 · **최대 393~398MiB** |
+| 파일 6 · 테스트 50(LRU · 연결 리스트 · 문제 · 글 · 수 — 패키지 넷 · `@Nested` · 매개변수) | 4.4~4.5초 · 59MiB | 17.6초 · **최대 413~414MiB** |
+| 같은 것을 셋 겹침(파일 18 · 테스트 150) | — | 22.1~23.3초 · **최대 420~421MiB** |
+| C1 없이(파일 6 · 테스트 50) | 7.3초 · 83MiB | 26.1초 · **최대 462MiB** |
+
+  **Kotlin 의 최대 메모리는 512MiB 상한까지 약 90MiB 남는다** — 문제가 셋 커져도 7MiB 만 늘었다(kotlinc 의 힙 256MiB 가 막아 준다 — 그 이상은 힙의 `OutOfMemoryError` → `build_failed`). C1 을 빼면 462MiB 로 50MiB 남는다. kotlinc 의 힙을 키우거나 C1 을 빼면 정직한 풀이가 `memory_exceeded` 가 될 수 있다. 시간은 이 PC 에서 문제가 커져도 45초 안(운영 `.158` 은 메인의 실측으로 이 PC 보다 빠르다 — P7-4 에서 다시 잰다).
+
+### 정한 세부 (지시가 정하지 않은 것)
+
+- **이름의 `name` 은 괄호까지 그대로**: 떼면 겹쳐 쓴 테스트 메서드가 겹친다(실측). 화면에 `()` 가 보이는 값을 치른다.
+- **`$` 로 가르기**: 옛 꼴 XML 에는 중첩을 가르는 다른 표지가 없다(`<system-out>` 의 `unique-id` 는 테스트의 출력과 같은 자리라 읽지 않는다). 최상위 클래스의 이름에 `$` 가 들면 중첩처럼 읽히는 것은 한계로 적었다.
+- **거절의 무늬는 `.java` · `.kt` 에만**: 런처가 줍는 것은 컴파일된 클래스이고, 컴파일하는 것은 그 두 확장자뿐이다. `java` · `kotlin` 이 규칙을 함께 쓴다(한 이미지 · 한 고정 명령 — `kotlin` 요청의 `FooTest.java` 는 컴파일되지 않지만 거절해도 잃는 것이 없다).
+- **`META-INF` 는 대소문자 그대로**: 클래스 경로의 폴더는 리눅스에서 대소문자를 가린다. 지금의 고정 명령은 실행 폴더를 클래스 경로에 넣지 않으므로 `META-INF` · `junit-platform.properties` 는 지금도 읽히지 않는다 — 고정 명령이 바뀌어도 막히게 하는 이중의 둑이다.
+- **테스트의 힙 `OutOfMemoryError` 는 `no_result`**: 고정 명령이 힙을 크게 열어 컨테이너의 OOMKilled 로 만들 수도 있지만, 그러면 쓰레기를 많이 만드는 정직한 풀이가 GC 전에 512MiB 에 닿아 `memory_exceeded` 가 될 수 있다 — 힙을 닫아 두고 출력에 `OutOfMemoryError` 가 보이게 했다.
+- **Kotlin 요청의 시간 상한 45초**(블랙박스): 문제의 상한과 같다. 이 PC 에서 작은 문제가 약 11초.
+
+### 결과 (2026-12-05 — 구현 전의 러너 `8d6e86c`)
+
+- 단위(`go test ./internal/... ./cmd/...`): 기존 테스트의 뜻은 그대로 모두 통과. 새 것 — 빨강: `TestParse_java와_kotlin을_받는다` · `TestRejectedPaths_JVM은…`(2) · 기존 파일에 더한 JVM 의 줄(`TestLookup_언어마다…` java · kotlin · `TestImages_…` 셋 · `TestLoad_…맞는_값` 다섯 · `TestLoad_켠_언어의_이미지_설정에…` 셋) / 초록(특성 · 대조): `TestRejectedPaths_Python과_Node에는_JVM의…` · "JVM 을 켜지 않으면 RUNNER_IMAGE_JVM 을 보지 않는다" / `internal/jvmcontract` 는 컴파일되지 않는다(`undefined: verdict.ParseJVMJUnit` · `ImageJVM`) — 그래서 `go vet ./...` 는 이 폴더 하나 때문에 실패한다. 합: 최상위 통과 38 · 실패 6(하위 포함 통과 135 · 실패 21) · 건너뜀 0 + `jvmcontract` 빌드 실패.
+- 단위 테스트의 성립(테스트 워커의 참조 구현 — 넘기지 않음 · 저장소 밖 사본): 위 서명을 가장 작게 구현하면 단위가 모두 초록. 고장 내기 넷 — 종료 코드를 보지 않음 · `META-INF` 거절을 뺌 · `$` 를 가르지 않음 · 괄호를 뗌 — 이 각각 빨개졌다.
+- 블랙박스 — 구현 전 러너(`8d6e86c`)로 전체(371초): 기존 최상위 81 모두 통과 · 끝 검사에 남은 것 0 · 건너뜀 0. 새 JVM 21 가운데 `TestJVMLanguages_설정_없이…` 초록(지금도 `bad_language`) · 이미지가 필요한 17 은 `images/jvm` 이 없어 이미지 만들기에서 실패 · 셋(`…켠_언어만_받는다` · `TestJVMHealth_…` · `TestJVMStartup_…`)은 러너가 `java` 를 모르는 이름이라 뜨지 않아 실패.
+- 블랙박스 — 참조 구현 + 후보 이미지(`runner-jvm:test` 를 후보로 만들어 돌린 뒤 지웠다): **JVM 21 모두 통과**(하위 43 · 263초 · 끝 검사에 남은 것 0). 고장 내기 셋 — 종료 코드를 보지 않음(→ `TestJVM_결과는…` 빨강) · `META-INF` 거절을 뺌(→ 거절의 두 줄 빨강 — 컨테이너가 떴다) · 괄호를 뗌(→ 이름 · tool_failed 빨강).
+- 탐침의 고장 내기(러너의 상한을 흉내 낸 도구로): 작업 자리에서 `noexec` 를 빼면 `workTmpIsNoexec` 빨강 · 메모리 상한 1GiB → `memoryLimitIs512MiBWithoutSwap` 빨강 · pids 4096 → 400개를 만들다 512MiB 에 닿아 OOMKilled(통과가 아니다).
+
+### 확인하지 않은 것 · 하지 못한 것 (이 묶음)
+
+- **컴파일 도중의 시간 초과**를 블랙박스로 만들지 않았다(컴파일러를 오래 붙잡는 입력은 힙을 먼저 다 쓴다 — 단위 `TestConclude_JVM의_끝의_차례` 로만 본다).
+- 운영 서버(`.158`)의 시간 · 메모리(P7-4).
+- `@Nested` 가 아닌 static 중첩 클래스의 테스트(이름은 같은 규칙 `Outer::Inner::…` 이 되리라 보지만 실측하지 않았다) · Kotlin 의 `companion object` 안의 `@BeforeAll`.
+- JUnit 의 `@Timeout` · 병렬 실행(`junit.jupiter.execution.parallel.enabled` — 설정 파일을 거절하므로 문제가 켤 길이 없다).
+
 ## 명세가 모호했던 곳과 이 테스트의 해석
 
 - **tmpfs 작업 폴더 + 엔진 API 로 파일 넣기(§14)**: 실측 — `--tmpfs`(HostConfig.Tmpfs · `--mount type=tmpfs`)에는 archive API 로 넣을 수 없다(멈춘 컨테이너: "Could not find the file /work" · 읽기 전용 루트: "container rootfs is marked read-only" · 도는 컨테이너에 `--mount type=tmpfs`: 성공이라 답하지만 안에서 보이지 않음). tmpfs 를 쓰는 **볼륨**(local 드라이버 · `type=tmpfs`)은 **도는** 컨테이너에서만 보인다(멈추면 내용이 사라진다). 참조 구현은 "컨테이너를 대기 상태로 띄움 → archive 로 넣음 → exec 로 pytest → 결과를 archive 로 꺼냄 → 지움"으로 했다(exec 의 OOM 도 컨테이너의 `State.OOMKilled` 로 보인다). 테스트는 이 방법에 묶이지 않는다(HTTP 와 컨테이너 안의 실측만 본다).
@@ -530,4 +654,7 @@ ImageNode string   // RUNNER_IMAGE_NODE — 기본 runner-node:1
 - **문제의 테스트 파일 이름이 `-` 로 시작하면** Node 가 그 이름을 옵션으로 읽어 정직한 풀이도 실패한다(`bad option`) — 문제를 쓸 때 피한다(그런 문제는 baseline 이 통과하지 못해 드러난다).
 - **실패의 글을 `<system-out>` 에서 읽는 것(명세 §26)은 아직 없다** — `<failure>` · `<error>` 에만 읽는다. 그 꼴은 Rust 의 결과에서만 나온다(Go · Rust 를 붙일 때 더한다).
 - **빌드(tsc) 도중의 시간 초과는 블랙박스로 만들지 못해 단위(`TestConclude_끝의_차례`)로만 본다** — tsc 를 오래 붙잡는 입력은 512MiB 를 먼저 넘었다.
+- **Java · Kotlin(P7-2b — §15 와 같은 등급으로 "주인만 쓴다"의 전제 아래 받아들인다)**: 제출 코드가 결과 파일(`TEST-junit-jupiter.xml`)을 직접 쓰고 `Runtime.halt(0)` 으로 끝내면 지어낸 결과가 `passed` 로 읽힌다(실측 — p7-probe 의 `java-cheat-forge`). 그래서 이 길은 "막힌다"를 테스트로 쓰지 않았다(`TestJVM_속이는_제출은_passed가_되지_않는다` 는 결과 없이 끝내기 · 클래스 가리기 · 패키지 가리기만 본다). 빌드 실패의 표식도 테스트 단계의 코드가 지어낼 수 있다(Node 와 같다 — 고정 명령이 테스트 뒤에 지우고, 결과 파일이 있으면 결과대로 판정한다 — `passed` 를 얻는 길은 아니다).
+- **JVM 의 거절은 파일 이름만 본다**: 무늬가 아닌 파일 안의 테스트 클래스(`Helper.java` 안의 `class SneakyTest`)는 거절되지 않고 테스트로 돈다 — judge 의 기대 목록 대조(`unexpected_tests`)가 잡는다. 문제를 쓰는 쪽의 baseline 에는 제출이 없다.
+- **JVM 의 이름이 겹치거나 어긋나는 꼴**: 매개변수 타입의 단순 이름이 같은 겹쳐 쓴 테스트 메서드는 둘 다 같은 이름(`same(Type)`)이라 `duplicate_tests` · 최상위 클래스의 이름에 `$` 가 들면(`Weird$Test`) 중첩처럼 읽힌다(`Weird::Test::…` — 묶음이 `Weird`). `private` · 값을 돌려주는 `@Test` 와 무늬 밖 이름의 테스트 클래스는 런처가 돌리지 않는다(결과에 없다 — baseline 의 목록에서 드러난다).
 - **§13 ④ 같은 프로세스 안에서 결과를 지어내는 코드**(풀이 모듈이 import 될 때 pytest 내부를 바꿈 · 결과 파일을 직접 쓰고 `os._exit` · `sys.modules` 바꾸기)는 **막지 못한다** — 테스트와 풀이가 한 프로세스에서 도는 한 구조의 한계이고 "주인만 쓴다"의 전제 아래 받아들인다. 그래서 이 길은 "막힌다"도 "막히지 않는다"도 테스트로 쓰지 않았다. 결과 파일 시험(깨짐 · 1MiB 초과 · 링크)은 이 한계를 막는 시험이 아니라 **러너가 이상한 결과 파일에 휘둘리지 않는지**(통과로 읽지 않는지)의 시험이다.

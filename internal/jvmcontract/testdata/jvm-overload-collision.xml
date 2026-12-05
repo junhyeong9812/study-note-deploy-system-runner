@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="JUnit Jupiter" tests="3" skipped="0" failures="0" errors="0" time="0.07" hostname="&lt;unknown host&gt;" timestamp="2026-12-05T09:42:20">
+<properties>
+<property name="file.encoding" value="UTF-8"/>
+<property name="file.separator" value="/"/>
+<property name="java.class.path" value="/opt/junit/junit-platform-console-standalone.jar"/>
+<property name="java.class.version" value="65.0"/>
+<property name="java.home" value="/opt/java/openjdk"/>
+<property name="java.io.tmpdir" value="/work/tmp"/>
+<property name="java.library.path" value="/usr/java/packages/lib:/usr/lib64:/lib64:/lib:/usr/lib"/>
+<property name="java.runtime.name" value="OpenJDK Runtime Environment"/>
+<property name="java.runtime.version" value="21.0.13+9-LTS"/>
+<property name="java.specification.name" value="Java Platform API Specification"/>
+<property name="java.specification.vendor" value="Oracle Corporation"/>
+<property name="java.specification.version" value="21"/>
+<property name="java.vendor" value="Eclipse Adoptium"/>
+<property name="java.vendor.url" value="https://adoptium.net/"/>
+<property name="java.vendor.url.bug" value="https://github.com/adoptium/adoptium-support/issues"/>
+<property name="java.vendor.version" value="Temurin-21.0.13+9"/>
+<property name="java.version" value="21.0.13"/>
+<property name="java.version.date" value="2026-10-20"/>
+<property name="java.vm.compressedOopsMode" value="32-bit"/>
+<property name="java.vm.info" value="mixed mode, emulated-client, sharing"/>
+<property name="java.vm.name" value="OpenJDK 64-Bit Server VM"/>
+<property name="java.vm.specification.name" value="Java Virtual Machine Specification"/>
+<property name="java.vm.specification.vendor" value="Oracle Corporation"/>
+<property name="java.vm.specification.version" value="21"/>
+<property name="java.vm.vendor" value="Eclipse Adoptium"/>
+<property name="java.vm.version" value="21.0.13+9-LTS"/>
+<property name="jdk.debug" value="release"/>
+<property name="junit.docs.version" value="6.1.3"/>
+<property name="line.separator" value="&#10;"/>
+<property name="native.encoding" value="UTF-8"/>
+<property name="os.arch" value="amd64"/>
+<property name="os.name" value="Linux"/>
+<property name="os.version" value="7.0.0-43-generic"/>
+<property name="path.separator" value=":"/>
+<property name="stderr.encoding" value="UTF-8"/>
+<property name="stdout.encoding" value="UTF-8"/>
+<property name="sun.arch.data.model" value="64"/>
+<property name="sun.boot.library.path" value="/opt/java/openjdk/lib"/>
+<property name="sun.cpu.endian" value="little"/>
+<property name="sun.io.unicode.encoding" value="UnicodeLittle"/>
+<property name="sun.java.command" value="/opt/junit/junit-platform-console-standalone.jar execute --disable-banner --disable-ansi-colors --details=tree --include-engine=junit-jupiter --class-path /work/tmp/classes --scan-class-path /work/tmp/classes --reports-dir /work/tmp/reports"/>
+<property name="sun.java.launcher" value="SUN_STANDARD"/>
+<property name="sun.jnu.encoding" value="UTF-8"/>
+<property name="sun.management.compiler" value="HotSpot 64-Bit Tiered Compilers"/>
+<property name="user.country" value="US"/>
+<property name="user.dir" value="/work/src"/>
+<property name="user.home" value="/work/tmp"/>
+<property name="user.language" value="en"/>
+<property name="user.name" value="runner"/>
+<property name="user.timezone" value="Etc/UTC"/>
+</properties>
+<testcase name="same(Type)" classname="CollideTest" time="0.02">
+<system-out><![CDATA[
+unique-id: [engine:junit-jupiter]/[class:CollideTest]/[method:same(a.Type)]
+display-name: JUnit Jupiter > CollideTest > same(Type)
+]]></system-out>
+</testcase>
+<testcase name="same(Type)" classname="CollideTest" time="0">
+<system-out><![CDATA[
+unique-id: [engine:junit-jupiter]/[class:CollideTest]/[method:same(b.Type)]
+display-name: JUnit Jupiter > CollideTest > same(Type)
+]]></system-out>
+</testcase>
+<testcase name="works()" classname="Weird$Test" time="0.018">
+<system-out><![CDATA[
+unique-id: [engine:junit-jupiter]/[class:Weird$Test]/[method:works()]
+display-name: JUnit Jupiter > Weird$Test > works()
+]]></system-out>
+</testcase>
+<system-out><![CDATA[
+unique-id: [engine:junit-jupiter]
+display-name: JUnit Jupiter
+]]></system-out>
+</testsuite>
