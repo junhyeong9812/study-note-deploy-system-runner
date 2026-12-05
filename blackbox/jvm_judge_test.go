@@ -286,3 +286,47 @@ func TestJVM_실행_줄에_language를_싣는다(t *testing.T) {
 		})
 	}
 }
+
+// 리뷰(Opus 실행 리뷰)의 반영 — 계약 6: 테스트를 도는 JVM 은 단언문을 켠 채(-ea) 돈다. 테스트가 Java 의 `assert …: "wrong";` · Kotlin 의
+// `assert(…) { "wrong" }` 만으로 검사하면, 단언문이 꺼진 JVM 에서는 틀린 답도 passed 다(baseline 도 통과라 문제를 쓰는 쪽에서 드러나지 않는다 —
+// 리뷰어의 재현 · 테스트 워커가 JDK 21 + JUnit 6.1.3 으로 -ea 없이 종료 코드 0 · -ea 로 1 을 다시 보았다).
+func TestJVM_단언문은_켜져_있어_assert로_검사하는_테스트에서_틀린_답은_failed(t *testing.T) {
+	r := jvmRunner(t)
+	for _, language := range []string{javaLang, kotlinLang} {
+		t.Run(language, func(t *testing.T) {
+			tests := dir(t, "jvm/assert/"+language+"/tests")
+			expected := []string{"CalcTest::adds()"}
+			good := r.runLang(t, langReq{Language: language, Mode: "judge", Files: dir(t, "jvm/assert/"+language+"/solution"), Tests: tests, Expected: expected, Limit: jvmTimeLimit})
+			expectStatus(t, good, "passed", 200)
+			wrong := r.runLang(t, langReq{Language: language, Mode: "judge", Files: dir(t, "jvm/assert/"+language+"/wrong"), Tests: tests, Expected: expected, Limit: jvmTimeLimit})
+			expectStatus(t, wrong, "failed", 200)
+			if got := wrong.outcome("CalcTest::adds()"); got != "failed" {
+				t.Fatalf("CalcTest::adds() = %q, want failed(AssertionError)\n%s", got, wrong)
+			}
+			if !strings.Contains(wrong.Tests[0].Message, "wrong") {
+				t.Fatalf("실패의 글에 단언문의 메시지(wrong)가 없다: %.300q", wrong.Tests[0].Message)
+			}
+		})
+	}
+}
+
+// 리뷰의 반영 — 받아들인 한계(제출과 테스트를 한 번에 컴파일하므로 테스트와 같은 패키지에 둔 제출의 선언이 star import · 기본 import 의 이름을
+// 가린다 — README "통과가 보장하는 범위")의 **안쪽**을 지킨다: 테스트가 단언을 명시 import(Java 는 단일 타입 import `import org.junit.jupiter.api.Assertions;` ·
+// Kotlin 은 `import kotlin.test.assertEquals`)로 쓰면, 같은 패키지에 둔 제출의 가짜 Assertions · 최상위 assertEquals 가 그 이름을 가리지 못한다 →
+// 틀린 답은 failed. star import 로 쓴 테스트가 뚫리는 것은 한계의 문서로만 적고 테스트로 못 박지 않는다.
+func TestJVM_명시_import로_쓴_단언은_같은_패키지의_가짜에_가려지지_않는다(t *testing.T) {
+	r := jvmRunner(t)
+	for _, language := range []string{javaLang, kotlinLang} {
+		t.Run(language, func(t *testing.T) {
+			tests := dir(t, "jvm/shadow-explicit/"+language+"/tests")
+			expected := []string{"CalcTest::adds()"}
+			good := r.runLang(t, langReq{Language: language, Mode: "judge", Files: dir(t, "jvm/shadow-explicit/"+language+"/solution"), Tests: tests, Expected: expected, Limit: jvmTimeLimit})
+			expectStatus(t, good, "passed", 200)
+			wrong := r.runLang(t, langReq{Language: language, Mode: "judge", Files: dir(t, "jvm/shadow-explicit/"+language+"/wrong"), Tests: tests, Expected: expected, Limit: jvmTimeLimit})
+			expectStatus(t, wrong, "failed", 200)
+			if got := wrong.outcome("CalcTest::adds()"); got != "failed" {
+				t.Fatalf("CalcTest::adds() = %q, want failed(진짜 단언이 돈다)\n%s", got, wrong)
+			}
+		})
+	}
+}
