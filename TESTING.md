@@ -7,8 +7,8 @@
 
 ```sh
 go test ./blackbox/... -count=1 -timeout 40m   # cmd/runner 를 빌드해 띄운다(전체 약 13분 — Go 의 기본 상한 10분을 넘는다 · 상한에 걸리면 정리가 돌지 않아 러너가 남는다)
-RUNNER_BIN=/path/to/runner go test ./blackbox/... -count=1   # 이미 만든 실행 파일로
-BLACKBOX_REBUILD_IMAGE=1 go test ./blackbox/...              # 이미지를 다시 만든다(Dockerfile 을 고쳤을 때)
+RUNNER_BIN=/path/to/runner go test ./blackbox/... -count=1 -timeout 40m   # 이미 만든 실행 파일로
+BLACKBOX_REBUILD_IMAGE=1 go test ./blackbox/... -timeout 40m              # 이미지를 다시 만든다(Dockerfile 을 고쳤을 때)
 BLACKBOX_DOCKER_SOCKET=/path/docker.sock …                   # 러너에 RUNNER_DOCKER_SOCKET 으로 넘긴다(비면 러너의 기본)
 ```
 
