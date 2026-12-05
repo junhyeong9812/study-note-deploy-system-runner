@@ -2,6 +2,7 @@
 # 처음 올릴 때: README 의 "띄우기". 제출 코드의 이미지는 먼저 만들어 둔다(러너는 받아 오지 않는다):
 #   docker build -t runner-python:1 images/python
 #   docker build -t runner-node:1 images/node      # javascript · typescript 를 켤 때(.env 의 RUNNER_LANGUAGES)
+#   docker build -t runner-jvm:1 images/jvm        # java · kotlin 을 켤 때
 services:
   runner:
     build: .

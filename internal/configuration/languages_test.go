@@ -35,7 +35,9 @@ func TestLoad_RUNNER_LANGUAGES가_틀리면_그_이름을_담은_오류(t *testi
 		"python,python",                    // 겹침
 		"javascript,typescript,javascript", // 겹침
 		"python,cobol",                     // 모르는 이름
-		"java",                             // 이번 범위 밖의 언어(아직 모른다)
+		"go",                               // 이번 범위 밖의 언어(아직 모른다 — P7-2b 에서 java 가 아는 이름이 되어 바꿨다)
+		"Java",                             // 대소문자(java 는 소문자만)
+		"java,kotlin,java",                 // 겹침(JVM)
 		"Python",                           // 대소문자
 		"python,",                          // 빈 조각
 		",python",                          // 빈 조각
@@ -57,7 +59,8 @@ func TestLoad_RUNNER_LANGUAGES가_틀리면_그_이름을_담은_오류(t *testi
 }
 
 func TestLoad_RUNNER_LANGUAGES의_맞는_값은_받는다(t *testing.T) {
-	for _, languages := range []string{"", "python", "javascript", "typescript", "python,javascript,typescript", "typescript,python", " python , javascript ", "python,\ttypescript"} {
+	for _, languages := range []string{"", "python", "javascript", "typescript", "python,javascript,typescript", "typescript,python", " python , javascript ", "python,\ttypescript",
+		"java", "kotlin", "python,java,kotlin", "kotlin, java", "python,javascript,typescript,java,kotlin"} {
 		t.Run(languages, func(t *testing.T) {
 			if _, err := Load(lookupOf(required(map[string]string{"RUNNER_LANGUAGES": languages}))); err != nil {
 				t.Fatalf("RUNNER_LANGUAGES=%q: %v, want 받음", languages, err)
@@ -79,6 +82,11 @@ func TestLoad_켠_언어의_이미지_설정에_공백이_들면_그_이름을_�
 		{"Node 를 켜지 않으면 RUNNER_IMAGE_NODE 를 보지 않는다", map[string]string{"RUNNER_LANGUAGES": "python", "RUNNER_IMAGE_NODE": "runner-node:1 # 새 판"}, "", false},
 		{"Python 을 켜지 않으면 RUNNER_IMAGE_PYTHON 을 보지 않는다", map[string]string{"RUNNER_LANGUAGES": "javascript", "RUNNER_IMAGE_PYTHON": "x y"}, "", false},
 		{"Node 를 켜고 RUNNER_IMAGE_NODE 를 비우면 기본", map[string]string{"RUNNER_LANGUAGES": "javascript,typescript"}, "", false},
+		// P7-2b — RUNNER_IMAGE_JVM 도 같은 규칙(java · kotlin 이 함께 쓴다)
+		{"Java 를 켜고 RUNNER_IMAGE_JVM 에 줄 끝 주석", map[string]string{"RUNNER_LANGUAGES": "python,java", "RUNNER_IMAGE_JVM": "runner-jvm:1 # 새 판"}, "RUNNER_IMAGE_JVM", true},
+		{"kotlin 만 켜도 RUNNER_IMAGE_JVM 을 본다", map[string]string{"RUNNER_LANGUAGES": "kotlin", "RUNNER_IMAGE_JVM": "runner-jvm:1\n"}, "RUNNER_IMAGE_JVM", true},
+		{"JVM 을 켜지 않으면 RUNNER_IMAGE_JVM 을 보지 않는다", map[string]string{"RUNNER_LANGUAGES": "python,javascript", "RUNNER_IMAGE_JVM": "runner-jvm:1 # 새 판"}, "", false},
+		{"JVM 을 켜고 RUNNER_IMAGE_JVM 을 비우면 기본", map[string]string{"RUNNER_LANGUAGES": "java,kotlin"}, "", false},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {

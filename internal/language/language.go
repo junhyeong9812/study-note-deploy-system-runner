@@ -14,6 +14,8 @@ const (
 	Python     = "python"
 	JavaScript = "javascript"
 	TypeScript = "typescript"
+	Java       = "java"
+	Kotlin     = "kotlin"
 )
 
 // 컨테이너 안의 자리(명세 §15 "파일의 자리와 소유") — execution 이 이 자리에 파일을 넣고 꺼내며, 고정 명령이 이 자리를 쓴다.
@@ -41,6 +43,8 @@ var table = map[string]Settings{
 	Python:     python,
 	JavaScript: node(JavaScript),
 	TypeScript: node(TypeScript),
+	Java:       jvm(Java),
+	Kotlin:     jvm(Kotlin),
 }
 
 // Lookup 은 이름의 설정. 러너가 모르는 이름이면 ok=false.
