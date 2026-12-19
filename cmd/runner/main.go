@@ -18,25 +18,37 @@ import (
 	"runner/internal/engine"
 	"runner/internal/execution"
 	"runner/internal/httpapi"
+	"runner/internal/logstream"
 	"runner/internal/usage"
 )
 
 // shutdownTimeout 은 SIGTERM 뒤 도는 실행의 뒷정리를 기다리는 기한 — 뒷정리의 가장 긴 시간(execution.LongestWindDown · 79초)에
-// 응답을 쓰는 여유를 더한 것. compose 의 stop_grace_period(90s)는 이보다 길어야 한다(main_test.go 가 본다).
+// 응답을 쓰는 여유를 더한 것. 그 뒤 main 이 로그 줄을 보내기를 logFlushTimeout 까지 더 기다리므로(84초 + 1초 = 85초),
+// compose 의 stop_grace_period(90s)는 그 합보다 길어야 한다(main_test.go 가 본다).
 const shutdownTimeout = execution.LongestWindDown + 5*time.Second
 
 // runtimeLookupTimeout 은 엔진에 기본 런타임의 이름을 묻는 한 번의 기한(명세 §17 — /info 가 붙잡혀도 헬스가 5초쯤 안에 답한다).
 const runtimeLookupTimeout = 2 * time.Second
 
+// logFlushTimeout 은 끝나기 전에 아직 보내지 못한 로그 줄을 Redis 로 보내기를 기다리는 기한
+// (보내기 한 번은 연결 0.3초 + 쓰기와 응답 읽기 합쳐 0.3초까지).
+const logFlushTimeout = time.Second
+
 func main() {
-	logger := log.New(os.Stderr, "", log.LstdFlags|log.Lmicroseconds)
-	if err := run(logger); err != nil {
+	// 모든 로그 줄(logger 하나를 cleaner · httpapi · usage 가 함께 쓴다)은 표준 오류에 그대로 남고, LOG_REDIS_URL 이 있으면 Redis Stream 에도 들어간다.
+	logOutput := logstream.New(os.Stderr, os.Getenv)
+	logger := log.New(logOutput, "", log.LstdFlags|log.Lmicroseconds)
+	err := run(logger, logOutput)
+	if err != nil {
 		logger.Printf("ERROR 러너를 띄우지 못했다: %v", err)
+	}
+	logOutput.Flush(logFlushTimeout)
+	if err != nil {
 		os.Exit(1)
 	}
 }
 
-func run(logger *log.Logger) error {
+func run(logger *log.Logger, logOutput *logstream.Writer) error {
 	settings, err := configuration.Load(os.Getenv)
 	if err != nil {
 		return err
@@ -63,13 +75,7 @@ func run(logger *log.Logger) error {
 	defer cancelRoot(execution.ErrShuttingDown)
 	go cleaner.SweepEvery(rootContext, execution.SweepInterval)
 
-	httpServer := &http.Server{
-		Addr:              settings.Address,
-		Handler:           server.Handler(os.Stdout),
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       time.Minute,
-		BaseContext:       func(_ net.Listener) context.Context { return rootContext },
-	}
+	httpServer := newHTTPServer(settings.Address, server.Handler(os.Stdout), rootContext, logOutput)
 	served := make(chan error, 1)
 	go func() { served <- httpServer.ListenAndServe() }()
 	logger.Printf("INFO 러너가 뜬다 addr=%s images=%v runtime=%q daily_limit=%d", settings.Address, settings.Images(), settings.ContainerRuntime, settings.DailyLimit)
@@ -91,6 +97,20 @@ func run(logger *log.Logger) error {
 		return err
 	}
 	return nil
+}
+
+// newHTTPServer 는 러너의 HTTP 서버. net/http 가 스스로 남기는 줄(`http: panic serving …` · Accept 오류)도 같은 로그 출력을 지나
+// 스트림에 간다 — 그 줄에는 수준 낱말이 없어 error 로 보낸다(처리기의 패닉 · 연결을 받지 못함 — 모두 고장이다).
+// 출력의 꼴은 ErrorLog 가 없을 때 net/http 가 쓰던 표준 logger 와 같게 LstdFlags 로 둔다(마이크로초 없음).
+func newHTTPServer(address string, handler http.Handler, rootContext context.Context, logOutput *logstream.Writer) *http.Server {
+	return &http.Server{
+		Addr:              address,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       time.Minute,
+		BaseContext:       func(_ net.Listener) context.Context { return rootContext },
+		ErrorLog:          log.New(logOutput.LevelForUnleveled("error"), "", log.LstdFlags),
+	}
 }
 
 // runtimeName 은 응답 · 헬스에 싣는 런타임의 이름: 설정한 것, 비면 엔진의 기본(한 번 읽으면 둔다).
