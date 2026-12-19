@@ -436,6 +436,11 @@ func TestNew_LOG_REDIS_URL_의_꼴마다_보내기가_켜지거나_꺼지고_꺼
 		{"DB 0 도 경로라 받지 않는다", "redis://redis-host:6379/0", ""},
 		{"쿼리", "redis://redis-host:6379/?password=" + secretMark, ""},
 		{"호스트 없음", "redis://:6379", ""},
+		{"포트 0", "redis://redis-host:0", ""},
+		{"포트 65536", "redis://redis-host:65536", ""},
+		{"포트 65535 는 받는다", "redis://redis-host:65535", "redis-host:65535"},
+		{"포트가 숫자가 아님", "redis://redis-host:abc", ""},
+		{"콜론만 있고 포트 칸이 빔", "redis://redis-host:", ""},
 		{"읽을 수 없음", "%zz" + secretMark, ""},
 	}
 	const warningMark = "WARN LOG_REDIS_URL 을 쓸 수 없어"

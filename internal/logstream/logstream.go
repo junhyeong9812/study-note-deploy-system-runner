@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -194,7 +195,7 @@ func respArray(parts ...string) string {
 	return builder.String()
 }
 
-// redisAddress 는 LOG_REDIS_URL 의 host:port(포트가 없으면 6379)와, 쓸 수 없는 꼴이면 그 까닭의 종류(주소의 글자는 담지 않는다).
+// redisAddress 는 LOG_REDIS_URL 의 host:port(포트가 없으면 6379 · 있으면 1 ~ 65535 의 숫자만 — `host:` 처럼 칸만 빈 포트는 쓸 수 없는 꼴)와, 쓸 수 없는 꼴이면 그 까닭의 종류(주소의 글자는 담지 않는다).
 // 쓰는 꼴은 redis://host · redis://host:port 뿐 — 인증 · TLS · DB 번호 · 옵션을 말없이 버리고 보내면 끝없이 실패하거나 다른 곳에 넣는다.
 // 빈 값은 ("", "") — 보내지 않고 알리지도 않는다.
 func redisAddress(rawURL string) (address string, problem string) {
@@ -218,7 +219,13 @@ func redisAddress(rawURL string) (address string, problem string) {
 	}
 	port := parsed.Port()
 	if port == "" {
+		if strings.HasSuffix(parsed.Host, ":") {
+			return "", "포트 칸이 빈 주소"
+		}
 		port = defaultRedisPort
+	}
+	if number, err := strconv.Atoi(port); err != nil || number < 1 || number > 65535 {
+		return "", "포트가 1 ~ 65535 의 숫자가 아니다"
 	}
 	return net.JoinHostPort(parsed.Hostname(), port), ""
 }
