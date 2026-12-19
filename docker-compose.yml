@@ -12,6 +12,9 @@ services:
     environment:
       RUNNER_ADDR: 0.0.0.0:17100                    # 컨테이너 안에서 듣는 주소 — 밖으로는 아래 ports 의 LAN 주소로만
       RUNNER_STATE_DIR: /var/lib/study-note-runner  # 하루 수의 기록 — 아래 볼륨과 짝
+      LOG_REDIS_URL: ${LOG_REDIS_URL:-}             # 로그 줄을 함께 넣을 Redis(.env) — 비면 보내지 않는다
+      LOG_STREAM: ${LOG_STREAM:-logs}
+      SERVER_NAME: practice-runner                  # 로그 줄의 서버 이름(헬스 감시의 이름과 같다)
     group_add:
       - "${DOCKER_SOCKET_GID:?set-in-env}"          # 소켓의 그룹(stat -c %g /var/run/docker.sock) — 비root 로 소켓을 쓴다
     volumes:

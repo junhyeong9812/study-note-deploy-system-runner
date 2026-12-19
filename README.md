@@ -117,6 +117,9 @@ Go 표준 라이브러리만 쓴다(외부 모듈 0). Docker 엔진은 유닉스
 | `RUNNER_IMAGE_JVM` | `runner-jvm:1` | `java` · `kotlin` 이 함께 쓰는 이미지(`images/jvm`). 받아 오지 않는다. 둘 가운데 하나라도 켰는데 값에 공백이 들면 뜨지 않는다(켜지 않았으면 보지 않는다) |
 | `RUNNER_DAILY_LIMIT` | `500` | 하루 실행 수의 상한(`0` 은 끔). 세는 것은 컨테이너까지 간 요청 |
 | `RUNNER_STATE_DIR` | `/var/lib/study-note-runner` | 하루 수의 기록(`usage-YYYY-MM-DD.log` — `start <초>` · `end <초> <status>` 줄)과 잠금 파일 `runner.lock`. 다시 떠도 이어진다. 4KiB 넘는 줄 · 꼴이 틀린 줄은 파일마다 `WARN` 한 줄을 남기고 건너뛰며(그만큼 덜 센다), 어제 파일(최근 한 시간에만 쓴다)을 읽지 못하면 `WARN` 뒤 건너뛴다. 오늘 파일을 읽지 못하면 뜨지 않는다 |
+| `LOG_REDIS_URL` | 빔 | 로그 줄을 함께 넣을 Redis(`redis://host:port`). 비면 보내지 않고 표준 오류에만 남긴다. 보내기는 기다리지 않는다 — 연결 · 쓰기에 0.3초씩의 기한이 있고, 실패하면 30초 동안 보내지 않으며 오류는 삼킨다(채점의 응답이 늦어지지 않는다) |
+| `LOG_STREAM` | `logs` | 로그의 Redis Stream 이름(`XADD <이름> MAXLEN ~ 10000 * level <수준> line <줄>`) |
+| `SERVER_NAME` | `practice-runner` | 스트림에 넣는 줄의 서버 이름 칸(`<추적 ID>:<SERVER_NAME>:<내용>`) |
 
 러너는 호스트의 환경 변수를 컨테이너에 넘기지 않는다.
 
@@ -157,6 +160,7 @@ go test ./blackbox/... -count=1 -timeout 40m        # 블랙박스(실제 Docker
 ## 운영에서 볼 것
 
 - **로그**: 표준 출력에 요청마다 접속 줄 하나(통신 규약 v1 §3.4 의 15칸 JSON — `service":"runner"` · `X-Request-Id` 를 받아 싣고 응답 머리글로 돌려준다). 표준 오류에 실행마다 한 줄(`<추적 ID>:runner:실행 status=… reason=… language=… files=… tests=… duration=…` — 제출의 내용은 싣지 않는다)과 오류 줄(실행 앞의 `runner_error` 줄에도 `language=`).
+  - `LOG_REDIS_URL` 이 있으면 표준 오류의 줄을 모두 Redis Stream(`LOG_STREAM`)에도 넣는다(표준 출력의 접속 줄은 넣지 않는다). 줄은 `<추적 ID>:<SERVER_NAME>:<내용>` — 출력의 시각과 수준 낱말을 떼고, `<추적 ID>:runner:` 의 `runner` 를 `SERVER_NAME` 으로 바꾸며, 요청과 무관한 줄의 추적 ID 는 `-`. 수준은 출력의 낱말대로(`INFO` → `info` · `WARN` → `warning` · `ERROR` → `error`). 보내지 못한 줄이 1024 줄을 넘게 쌓이면 넘는 줄은 스트림에 넣지 않는다(출력에는 남는다).
 - **`ERROR … 지우지 못했다`** 와 `/health` 의 `leaked_containers` > 0: 엔진이 컨테이너 · 볼륨을 지우지 못했다. 1분마다의 정리가 7분 뒤 다시 지운다. 줄지 않으면 `docker ps -a --filter label=runner.owner=study-note-runner` 로 본다.
 - `/health` 가 **503 `degraded`**: `engine_reachable: false`(소켓 · 권한 · 엔진이 내려감 — `own_containers` 는 `null` · 모든 실행이 `runner_error`) 또는 `image_present: false`(켠 언어 가운데 이미지가 없는 것이 있다 — `images` 에서 `false` 인 언어의 실행만 `runner_error` 이고 다른 언어는 돈다). 200 `ok` 는 둘 다 참일 때만이다.
 - `/health` 의 `own_containers`: 지금 엔진에 있는 자기 표지(`runner.owner=study-note-runner`)의 컨테이너 수 — 멈춘 것 · 다시 뜨기 전의 고아 포함. 도는 실행이 없는데(`running: 0`) 0 이 아니면 남은 것이 있다(7분 뒤 정리가 지운다).
