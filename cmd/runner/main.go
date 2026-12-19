@@ -18,6 +18,7 @@ import (
 	"runner/internal/engine"
 	"runner/internal/execution"
 	"runner/internal/httpapi"
+	"runner/internal/logstream"
 	"runner/internal/usage"
 )
 
@@ -28,10 +29,19 @@ const shutdownTimeout = execution.LongestWindDown + 5*time.Second
 // runtimeLookupTimeout 은 엔진에 기본 런타임의 이름을 묻는 한 번의 기한(명세 §17 — /info 가 붙잡혀도 헬스가 5초쯤 안에 답한다).
 const runtimeLookupTimeout = 2 * time.Second
 
+// logFlushTimeout 은 끝나기 전에 아직 보내지 못한 로그 줄을 Redis 로 보내기를 기다리는 기한(보내기 한 번은 연결 · 쓰기 0.3초씩).
+const logFlushTimeout = time.Second
+
 func main() {
-	logger := log.New(os.Stderr, "", log.LstdFlags|log.Lmicroseconds)
-	if err := run(logger); err != nil {
+	// 모든 로그 줄(logger 하나를 cleaner · httpapi · usage 가 함께 쓴다)은 표준 오류에 그대로 남고, LOG_REDIS_URL 이 있으면 Redis Stream 에도 들어간다.
+	logOutput := logstream.New(os.Stderr, os.Getenv)
+	logger := log.New(logOutput, "", log.LstdFlags|log.Lmicroseconds)
+	err := run(logger)
+	if err != nil {
 		logger.Printf("ERROR 러너를 띄우지 못했다: %v", err)
+	}
+	logOutput.Flush(logFlushTimeout)
+	if err != nil {
 		os.Exit(1)
 	}
 }
