@@ -71,7 +71,7 @@ Go 표준 라이브러리만 쓴다(외부 모듈 0). Docker 엔진은 유닉스
 
 **준비 단계의 끊김**(1~3): 엔진의 상태를 바꾸는 호출(볼륨 만들기 · 컨테이너 만들기 · 시작 · 파일 넣기)은 요청의 취소와 무관한 자체 기한(15초)에서 엔진의 답을 끝까지 받는다 — 끊김이 호출을 도중에 끊어 "엔진이 만들었는지 모르는 것"을 남기지 않는다. 끊김(클라이언트 · 내려가는 중 · 시간 초과)은 단계와 단계 사이에서만 보고, 본 뒤에는 그때까지 만든 것(이름 · ID)을 전부 지운다. 지우기는 늘 만들기의 답을 받은 뒤에 돈다.
 
-끊긴 실행: 클라이언트가 끊으면 지우고 답하지 않는다(`/usage` 의 `cancelled` — 실행 전에 이미지 · 런타임을 묻는 사이에 끊겨도 같다. 그때는 `total` 에 들지 않고 결과별 수에만 든다). 러너가 SIGTERM 으로 내려가면 도는 실행을 멈추고 지운 뒤 503 `runner_error`(`reason: shutting_down`)로 답하고 끝난다 — 실행 전(이미지 · 런타임을 묻는 사이)이어도 `shutting_down` 이다. 러너는 그 지우기가 끝나기를 **84초까지** 기다린다(끊길 때 돌던 엔진 호출 15초 + 컨테이너 · 볼륨 지우기 각각 3번 × 10초 + 쉼 = 79초 + 응답을 쓰는 여유) — compose 의 `stop_grace_period` 는 이보다 긴 90초다(아래 "띄우기").
+끊긴 실행: 클라이언트가 끊으면 지우고 답하지 않는다(`/usage` 의 `cancelled` — 실행 전에 이미지 · 런타임을 묻는 사이에 끊겨도 같다. 그때는 `total` 에 들지 않고 결과별 수에만 든다). 러너가 SIGTERM 으로 내려가면 도는 실행을 멈추고 지운 뒤 503 `runner_error`(`reason: shutting_down`)로 답하고 끝난다 — 실행 전(이미지 · 런타임을 묻는 사이)이어도 `shutting_down` 이다. 러너는 그 지우기가 끝나기를 **84초까지** 기다린다(끊길 때 돌던 엔진 호출 15초 + 컨테이너 · 볼륨 지우기 각각 3번 × 10초 + 쉼 = 79초 + 응답을 쓰는 여유). 그 뒤 아직 보내지 못한 로그 줄을 Redis 로 보내기를 1초까지 기다려 내려가는 데 85초까지 걸린다 — compose 의 `stop_grace_period` 는 이보다 긴 90초다(아래 "띄우기").
 
 뜰 때와 1분마다, 표지가 `runner.owner=study-note-runner` 이고 이름이 `runner-` 로 시작하며 `runner.created` 가 7분 넘게 지난 컨테이너 · 볼륨만 지운다(다른 인스턴스가 지금 돌리는 것 · 표지가 없거나 다른 것은 건드리지 않는다 · `prune` 없음).
 
@@ -117,7 +117,7 @@ Go 표준 라이브러리만 쓴다(외부 모듈 0). Docker 엔진은 유닉스
 | `RUNNER_IMAGE_JVM` | `runner-jvm:1` | `java` · `kotlin` 이 함께 쓰는 이미지(`images/jvm`). 받아 오지 않는다. 둘 가운데 하나라도 켰는데 값에 공백이 들면 뜨지 않는다(켜지 않았으면 보지 않는다) |
 | `RUNNER_DAILY_LIMIT` | `500` | 하루 실행 수의 상한(`0` 은 끔). 세는 것은 컨테이너까지 간 요청 |
 | `RUNNER_STATE_DIR` | `/var/lib/study-note-runner` | 하루 수의 기록(`usage-YYYY-MM-DD.log` — `start <초>` · `end <초> <status>` 줄)과 잠금 파일 `runner.lock`. 다시 떠도 이어진다. 4KiB 넘는 줄 · 꼴이 틀린 줄은 파일마다 `WARN` 한 줄을 남기고 건너뛰며(그만큼 덜 센다), 어제 파일(최근 한 시간에만 쓴다)을 읽지 못하면 `WARN` 뒤 건너뛴다. 오늘 파일을 읽지 못하면 뜨지 않는다 |
-| `LOG_REDIS_URL` | 빔 | 로그 줄을 함께 넣을 Redis(`redis://host:port`). 비면 보내지 않고 표준 오류에만 남긴다. 보내기는 기다리지 않는다 — 연결 · 쓰기에 0.3초씩의 기한이 있고, 실패하면 30초 동안 보내지 않으며 오류는 삼킨다(채점의 응답이 늦어지지 않는다) |
+| `LOG_REDIS_URL` | 빔 | 로그 줄을 함께 넣을 Redis(`redis://host` · `redis://host:port` — 포트가 없으면 6379). 비면 보내지 않고 표준 오류에만 남긴다. 비어 있지 않은데 인증 · `rediss://` · DB 번호(경로) · 쿼리가 들었거나 스킴 · 호스트가 없으면 보내지 않고, 뜰 때 표준 오류에 `WARN LOG_REDIS_URL 을 쓸 수 없어 …` 한 줄(주소의 글자는 싣지 않는다)을 남긴다. 보내기는 기다리지 않는다 — 연결에 0.3초, 쓰기와 응답 읽기를 합쳐 0.3초의 기한이 있고, 실패(연결 · 쓰기 실패 · 시간 초과 · 오류 응답 · XADD 의 정상 응답이 아닌 답)하면 30초 동안 보내지 않으며 오류는 삼킨다(채점의 응답이 늦어지지 않는다) |
 | `LOG_STREAM` | `logs` | 로그의 Redis Stream 이름(`XADD <이름> MAXLEN ~ 10000 * level <수준> line <줄>`) |
 | `SERVER_NAME` | `practice-runner` | 스트림에 넣는 줄의 서버 이름 칸(`<추적 ID>:<SERVER_NAME>:<내용>`) |
 
@@ -138,7 +138,7 @@ docker compose up -d --build
 
 - **상태 폴더(`./data`)를 먼저 만들고 소유를 맞춘다**: 컨테이너의 `/var/lib/study-note-runner` 에 묶이는 `./data` 를 러너의 uid `10100` 소유로 둔다. 없으면 Docker 가 root 소유로 만들어 러너가 쓰지 못하고, 러너는 뜨지 않는다(`restart: unless-stopped` 로 되풀이해 죽는다 — `docker compose logs runner` 에 `RUNNER_STATE_DIR=…` 의 까닭 줄). 맨 실행 파일로 띄울 때도 같다 — 러너를 돌리는 사용자가 쓸 수 있는 폴더를 `RUNNER_STATE_DIR` 로 준다.
 - compose 의 `healthcheck`(busybox `wget -q`)는 `/health` 가 503(`degraded`)이면 실패로 끝나므로(실측: 503 → 종료 1 · 200 → 0) 컨테이너가 `unhealthy` 가 된다 — 엔진에 닿지 못하거나 이미지가 없는 러너를 정상으로 보이지 않는다. `unhealthy` 는 다시 띄우지 않는다(알리기만 한다).
-- compose 의 **`stop_grace_period: 90s`**: `docker compose stop`/`down` 은 SIGTERM 뒤 이 시간이 지나면 SIGKILL 한다. 러너는 SIGTERM 을 받으면 도는 실행의 컨테이너 · 볼륨 지우기를 84초까지 기다리므로(위 "한 실행의 차례"), 그보다 짧게 두면 지우기 도중에 죽어 컨테이너 · 볼륨이 남는다(다음에 뜬 러너의 정리가 7분 뒤 지운다). 지우기의 기한 · 횟수를 바꾸면 이 값도 함께 본다 — `go test ./cmd/...` 가 둘의 크기를 견준다. 도는 실행이 없으면 곧바로 내려간다.
+- compose 의 **`stop_grace_period: 90s`**: `docker compose stop`/`down` 은 SIGTERM 뒤 이 시간이 지나면 SIGKILL 한다. 러너는 SIGTERM 을 받으면 도는 실행의 컨테이너 · 볼륨 지우기를 84초까지, 그 뒤 로그 줄 보내기를 1초까지 기다리므로(합 85초 — 위 "한 실행의 차례"), 그보다 짧게 두면 지우기 도중에 죽어 컨테이너 · 볼륨이 남는다(다음에 뜬 러너의 정리가 7분 뒤 지운다). 지우기의 기한 · 횟수를 바꾸면 이 값도 함께 본다 — `go test ./cmd/...` 가 둘의 크기를 견준다. 도는 실행이 없으면 곧바로 내려간다.
 
 - 러너의 이미지(`Dockerfile`)는 비root(uid 10100)로 돈다. Docker 소켓은 보통 `root:docker` 0660 이므로, 소켓의 그룹 ID(`stat -c %g /var/run/docker.sock`)를 `.env` 의 `DOCKER_SOCKET_GID` 에 적어 compose 의 `group_add` 로 받는다. 그 그룹은 소켓을 쓰는 권한 = 호스트의 root 와 같다(아래 "받아들인 위험").
 - 러너의 컨테이너는 읽기 전용 루트 · `cap_drop: ALL` · `no-new-privileges` 이고, 쓰는 곳은 `./data`(하루 수)뿐이다.
@@ -160,7 +160,7 @@ go test ./blackbox/... -count=1 -timeout 40m        # 블랙박스(실제 Docker
 ## 운영에서 볼 것
 
 - **로그**: 표준 출력에 요청마다 접속 줄 하나(통신 규약 v1 §3.4 의 15칸 JSON — `service":"runner"` · `X-Request-Id` 를 받아 싣고 응답 머리글로 돌려준다). 표준 오류에 실행마다 한 줄(`<추적 ID>:runner:실행 status=… reason=… language=… files=… tests=… duration=…` — 제출의 내용은 싣지 않는다)과 오류 줄(실행 앞의 `runner_error` 줄에도 `language=`).
-  - `LOG_REDIS_URL` 이 있으면 표준 오류의 줄을 모두 Redis Stream(`LOG_STREAM`)에도 넣는다(표준 출력의 접속 줄은 넣지 않는다). 줄은 `<추적 ID>:<SERVER_NAME>:<내용>` — 출력의 시각과 수준 낱말을 떼고, `<추적 ID>:runner:` 의 `runner` 를 `SERVER_NAME` 으로 바꾸며, 요청과 무관한 줄의 추적 ID 는 `-`. 수준은 출력의 낱말대로(`INFO` → `info` · `WARN` → `warning` · `ERROR` → `error`). 보내지 못한 줄이 1024 줄을 넘게 쌓이면 넘는 줄은 스트림에 넣지 않는다(출력에는 남는다).
+  - `LOG_REDIS_URL` 이 있으면 러너의 로거와 net/http 가 표준 오류에 쓰는 줄을 Redis Stream(`LOG_STREAM`)에도 넣는다(표준 출력의 접속 줄은 넣지 않는다 · 잡히지 않은 패닉의 traceback 처럼 Go 런타임이 표준 오류에 직접 쓰는 것은 가지 않는다). 줄은 `<추적 ID>:<SERVER_NAME>:<내용>` — 출력의 시각과 수준 낱말을 떼고, `<추적 ID>:runner:` 의 `runner` 를 `SERVER_NAME` 으로 바꾸며, 요청과 무관한 줄의 추적 ID 는 `-`. 추적 ID 가 80자(관측 서버가 받는 길이)를 넘으면 추적 ID 칸은 `-` 로 두고 그 ID 를 내용의 맨 앞에 싣는다(출력의 줄은 그대로). 수준은 출력의 낱말대로(`INFO` → `info` · `WARN` → `warning` · `ERROR` → `error`), 낱말이 없는 net/http 의 줄(`http: panic serving …` · Accept 오류)은 `error`. 보내지 못한 줄이 1024 줄을 넘게 쌓이면 넘는 줄은 스트림에 넣지 않는다(출력에는 남는다).
 - **`ERROR … 지우지 못했다`** 와 `/health` 의 `leaked_containers` > 0: 엔진이 컨테이너 · 볼륨을 지우지 못했다. 1분마다의 정리가 7분 뒤 다시 지운다. 줄지 않으면 `docker ps -a --filter label=runner.owner=study-note-runner` 로 본다.
 - `/health` 가 **503 `degraded`**: `engine_reachable: false`(소켓 · 권한 · 엔진이 내려감 — `own_containers` 는 `null` · 모든 실행이 `runner_error`) 또는 `image_present: false`(켠 언어 가운데 이미지가 없는 것이 있다 — `images` 에서 `false` 인 언어의 실행만 `runner_error` 이고 다른 언어는 돈다). 200 `ok` 는 둘 다 참일 때만이다.
 - `/health` 의 `own_containers`: 지금 엔진에 있는 자기 표지(`runner.owner=study-note-runner`)의 컨테이너 수 — 멈춘 것 · 다시 뜨기 전의 고아 포함. 도는 실행이 없는데(`running: 0`) 0 이 아니면 남은 것이 있다(7분 뒤 정리가 지운다).
