@@ -17,10 +17,11 @@ import (
 type fakeRedisBehaviour int
 
 const (
-	replyAdded   fakeRedisBehaviour = iota // 명령을 다 읽고 항목 ID 로 답한다
-	replyError                             // 명령을 다 읽고 -ERR 로 답한다
-	replyNothing                           // 명령을 다 읽지만 답하지 않는다
-	readNothing                            // 연결만 받고 읽지 않는다
+	replyAdded    fakeRedisBehaviour = iota // 명령을 다 읽고 항목 ID 로 답한다
+	replyError                              // 명령을 다 읽고 -ERR 로 답한다
+	replyNothing                            // 명령을 다 읽지만 답하지 않는다
+	replyNotRedis                           // 명령을 다 읽고 Redis 가 아닌 서비스처럼 답한다(HTTP)
+	readNothing                             // 연결만 받고 읽지 않는다
 )
 
 type fakeRedis struct {
@@ -97,6 +98,9 @@ func (server *fakeRedis) serve(connection net.Conn) {
 		server.mutex.Lock()
 		server.replyTimes = append(server.replyTimes, time.Now())
 		server.mutex.Unlock()
+		connection.Close()
+	case replyNotRedis:
+		io.WriteString(connection, "HTTP/1.1 400 Bad Request\r\n\r\n")
 		connection.Close()
 	case replyNothing:
 		io.Copy(io.Discard, connection) // 보내는 쪽이 닫을 때까지 답하지 않는다
