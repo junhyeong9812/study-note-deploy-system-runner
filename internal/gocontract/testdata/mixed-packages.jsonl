@@ -1,0 +1,19 @@
+{"Time":"2026-12-22T23:50:02.457670512Z","Action":"start","Package":"m/exits"}
+{"Time":"2026-12-22T23:50:02.462825994Z","Action":"output","Package":"m/exits","Output":"ok  \tm/exits\t0.004s\n"}
+{"Time":"2026-12-22T23:50:02.4628933Z","Action":"pass","Package":"m/exits","Elapsed":0.005}
+{"Time":"2026-12-22T23:50:02.478270792Z","Action":"start","Package":"m/good"}
+{"Time":"2026-12-22T23:50:02.482451582Z","Action":"run","Package":"m/good","Test":"TestGood"}
+{"Time":"2026-12-22T23:50:02.482524964Z","Action":"output","Package":"m/good","Test":"TestGood","Output":"=== RUN   TestGood\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:50:02.48255726Z","Action":"output","Package":"m/good","Test":"TestGood","Output":"--- PASS: TestGood (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:50:02.482570325Z","Action":"pass","Package":"m/good","Test":"TestGood","Elapsed":0}
+{"Time":"2026-12-22T23:50:02.482581128Z","Action":"output","Package":"m/good","Output":"PASS\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:50:02.483182244Z","Action":"output","Package":"m/good","Output":"ok  \tm/good\t0.005s\n"}
+{"Time":"2026-12-22T23:50:02.48322698Z","Action":"pass","Package":"m/good","Elapsed":0.005}
+{"Time":"2026-12-22T23:50:02.858587192Z","Action":"start","Package":"m/panicky"}
+{"Time":"2026-12-22T23:50:02.864738298Z","Action":"output","Package":"m/panicky","Output":"panic: boom in init\n"}
+{"Time":"2026-12-22T23:50:02.864821875Z","Action":"output","Package":"m/panicky","Output":"\n"}
+{"Time":"2026-12-22T23:50:02.864830919Z","Action":"output","Package":"m/panicky","Output":"goroutine 1 [running]:\n"}
+{"Time":"2026-12-22T23:50:02.864837563Z","Action":"output","Package":"m/panicky","Output":"m/panicky.init.0()\n"}
+{"Time":"2026-12-22T23:50:02.864844274Z","Action":"output","Package":"m/panicky","Output":"\t/work/src/panicky/panicky.go:3 +0x25\n"}
+{"Time":"2026-12-22T23:50:02.865656564Z","Action":"output","Package":"m/panicky","Output":"FAIL\tm/panicky\t0.007s\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:50:02.86570631Z","Action":"fail","Package":"m/panicky","Elapsed":0.007}

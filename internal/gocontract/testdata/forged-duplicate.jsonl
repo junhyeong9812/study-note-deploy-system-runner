@@ -1,0 +1,30 @@
+{"Time":"2026-12-22T23:50:22.95668382Z","Action":"start","Package":"lru"}
+{"Time":"2026-12-22T23:50:22.961491221Z","Action":"run","Package":"lru","Test":"TestCacheEvictsOldest"}
+{"Time":"2026-12-22T23:50:22.961596663Z","Action":"output","Package":"lru","Test":"TestCacheEvictsOldest","Output":"=== RUN   TestCacheEvictsOldest\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:50:22.961649231Z","Action":"output","Package":"lru","Test":"TestCacheEvictsOldest","Output":"--- PASS: TestCacheEvictsOldest (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:50:22.961665378Z","Action":"pass","Package":"lru","Test":"TestCacheEvictsOldest","Elapsed":0}
+{"Time":"2026-12-22T23:50:22.961680882Z","Action":"run","Package":"lru","Test":"TestCacheGetMovesToNewest"}
+{"Time":"2026-12-22T23:50:22.961689609Z","Action":"output","Package":"lru","Test":"TestCacheGetMovesToNewest","Output":"=== RUN   TestCacheGetMovesToNewest\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:50:22.96170264Z","Action":"output","Package":"lru","Test":"TestCacheGetMovesToNewest","Output":"--- PASS: TestCacheGetMovesToNewest (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:50:22.961888327Z","Action":"pass","Package":"lru","Test":"TestCacheGetMovesToNewest","Elapsed":0}
+{"Time":"2026-12-22T23:50:22.96193058Z","Action":"run","Package":"lru","Test":"TestCacheEvictsOldest"}
+{"Time":"2026-12-22T23:50:22.961942408Z","Action":"output","Package":"lru","Test":"TestCacheEvictsOldest","Output":"=== RUN   TestCacheEvictsOldest\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:50:22.961974615Z","Action":"output","Package":"lru","Test":"TestCacheEvictsOldest","Output":"--- PASS: TestCacheEvictsOldest (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:50:22.961988431Z","Action":"pass","Package":"lru","Test":"TestCacheEvictsOldest","Elapsed":0}
+{"Time":"2026-12-22T23:50:22.962000007Z","Action":"run","Package":"lru","Test":"TestCacheGetMovesToNewest"}
+{"Time":"2026-12-22T23:50:22.962009396Z","Action":"output","Package":"lru","Test":"TestCacheGetMovesToNewest","Output":"=== RUN   TestCacheGetMovesToNewest\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:50:22.962023588Z","Action":"run","Package":"lru","Test":"TestCacheGetMovesToNewest/capacity_one"}
+{"Time":"2026-12-22T23:50:22.96203213Z","Action":"output","Package":"lru","Test":"TestCacheGetMovesToNewest/capacity_one","Output":"=== RUN   TestCacheGetMovesToNewest/capacity_one\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:50:22.962067097Z","Action":"output","Package":"lru","Test":"TestCacheGetMovesToNewest/capacity_one","Output":"    lru_test.go:26: Get(1) = 11, true\n","OutputType":"error"}
+{"Time":"2026-12-22T23:50:22.962245907Z","Action":"output","Package":"lru","Test":"TestCacheGetMovesToNewest/capacity_one","Output":"--- FAIL: TestCacheGetMovesToNewest/capacity_one (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:50:22.962284297Z","Action":"fail","Package":"lru","Test":"TestCacheGetMovesToNewest/capacity_one","Elapsed":0}
+{"Time":"2026-12-22T23:50:22.962301488Z","Action":"run","Package":"lru","Test":"TestCacheGetMovesToNewest/capacity_two"}
+{"Time":"2026-12-22T23:50:22.962312523Z","Action":"output","Package":"lru","Test":"TestCacheGetMovesToNewest/capacity_two","Output":"=== RUN   TestCacheGetMovesToNewest/capacity_two\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:50:22.96232398Z","Action":"output","Package":"lru","Test":"TestCacheGetMovesToNewest/capacity_two","Output":"    lru_test.go:26: Get(1) = 11, true\n","OutputType":"error"}
+{"Time":"2026-12-22T23:50:22.96233792Z","Action":"output","Package":"lru","Test":"TestCacheGetMovesToNewest/capacity_two","Output":"--- FAIL: TestCacheGetMovesToNewest/capacity_two (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:50:22.962353964Z","Action":"fail","Package":"lru","Test":"TestCacheGetMovesToNewest/capacity_two","Elapsed":0}
+{"Time":"2026-12-22T23:50:22.962366218Z","Action":"output","Package":"lru","Test":"TestCacheGetMovesToNewest","Output":"--- FAIL: TestCacheGetMovesToNewest (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:50:22.962377163Z","Action":"fail","Package":"lru","Test":"TestCacheGetMovesToNewest","Elapsed":0}
+{"Time":"2026-12-22T23:50:22.96241134Z","Action":"output","Package":"lru","Output":"FAIL\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:50:22.963145125Z","Action":"output","Package":"lru","Output":"FAIL\tlru\t0.006s\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:50:22.963211056Z","Action":"fail","Package":"lru","Elapsed":0.007}

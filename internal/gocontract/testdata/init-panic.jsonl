@@ -1,0 +1,8 @@
+{"Time":"2026-12-22T23:49:57.198137688Z","Action":"start","Package":"lru"}
+{"Time":"2026-12-22T23:49:57.203905451Z","Action":"output","Package":"lru","Output":"panic: boom in init\n"}
+{"Time":"2026-12-22T23:49:57.204070077Z","Action":"output","Package":"lru","Output":"\n"}
+{"Time":"2026-12-22T23:49:57.204082725Z","Action":"output","Package":"lru","Output":"goroutine 1 [running]:\n"}
+{"Time":"2026-12-22T23:49:57.20409652Z","Action":"output","Package":"lru","Output":"lru.init.0()\n"}
+{"Time":"2026-12-22T23:49:57.204105705Z","Action":"output","Package":"lru","Output":"\t/work/src/boom.go:3 +0x25\n"}
+{"Time":"2026-12-22T23:49:57.204763913Z","Action":"output","Package":"lru","Output":"FAIL\tlru\t0.006s\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:49:57.204819447Z","Action":"fail","Package":"lru","Elapsed":0.007}
