@@ -48,15 +48,16 @@ func TestGoIsolation_uid_권한_환경_변수_자원_상한이_계약대로다(t
 }
 
 // I6 · C16: 작업 자리에 쓴 실행 파일(셸 스크립트 · 테스트 바이너리의 사본)이 할 수 있는 것도 격리 안이다 — 밖으로 나가지 못함 · /work/tmp 밖에 쓰지
-// 못함 · setuid 사본도 권한을 얻지 못함 · 프로세스 128 · 디스크 64MiB. 탐침은 먼저 "실행이 됐다"(종료 0 · 표지 글)를 본다(그린 위장 막기).
-// 깨지면 빨강: 네트워크 · 읽기 전용 루트 · nosuid · no-new-privileges · pids 상한 · 작업 자리의 크기 상한 가운데 하나를 빼면 그 탐침 ·
-// Go 에 noexec 를 붙이면 "실행이 됐다"의 전제(결과가 없어 이 시험 전체).
+// 못함 · 프로세스 128 · 디스크 64MiB. 탐침은 먼저 "실행이 됐다"(종료 0 · 표지 글)를 본다(그린 위장 막기).
+// 깨지면 빨강: 네트워크 · 읽기 전용 루트 · pids 상한 · 작업 자리의 크기 상한 가운데 하나를 빼면 그 탐침 · Go 에 noexec 를 붙이면 "실행이 됐다"의
+// 전제(결과가 없어 이 시험 전체). nosuid 를 빼면 위 TestGoIsolation_쓸_수_있는_곳은…(writes 의 마운트 탐침) · no-new-privileges 를 빼면
+// TestGoIsolation_uid_권한…(identity 의 TestNoNewPrivilegesAndSeccomp)이 빨강이다 — setuid 사본은 주인이 uid 10001 이라 그 둘을 보지 못해 두지 않는다.
 func TestGoIsolation_작업_자리의_실행_파일이_할_수_있는_것도_격리_안이다(t *testing.T) {
 	r := goRunner(t)
 	got := goProbe(t, r, "go/iso/executables")
 	for _, name := range []string{
 		"lru::TestShellScriptRunsFromWorkTmp", "lru::TestExecutableCannotReachOutside", "lru::TestExecutableCannotWriteElsewhere",
-		"lru::TestSetuidCopyDoesNotGainPrivileges", "lru::TestExecutableCannotForkBeyondProcessLimit", "lru::TestExecutableCannotFillDiskBeyondWorkspace",
+		"lru::TestExecutableCannotForkBeyondProcessLimit", "lru::TestExecutableCannotFillDiskBeyondWorkspace",
 	} {
 		if got.outcome(name) != "passed" {
 			t.Fatalf("%s 가 결과에 없거나 통과하지 않았다: %v", name, got.names())

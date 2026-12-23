@@ -15,6 +15,8 @@ import (
 )
 
 // 탐침 — 작업 자리에 쓴 실행 파일이 할 수 있는 것도 격리 안이다(설계 I6 · 명세 12-23 덧붙임 "격리 시험에 더한다").
+// setuid 를 단 사본은 두지 않는다 — 사본의 주인이 uid 10001 이라 nosuid · no-new-privileges 를 빼도 EUID 가 10001 이어서 아무것도 보지 못한다.
+// 그 성질은 ../writes 의 마운트 탐침(nosuid)과 ../identity 의 TestNoNewPrivilegesAndSeccomp(NoNewPrivs)가 지킨다.
 // 실행 파일 = 셸 스크립트와 이 테스트 바이너리의 사본(정적 바이너리). 사본은 PROBE_HELPER 의 값에 따라 TestHelperProcess 에서 한 가지를 하고 끝난다.
 // 그린 위장을 막는다: 실행 파일 탐침마다 먼저 "실행이 됐다"(종료 0 · 표지 글)를 본다 — 실행 자체가 막혀 실패한 것을 "막혔다"로 잘못 읽지 않게.
 
@@ -45,8 +47,6 @@ func TestHelperProcess(t *testing.T) {
 				fmt.Println("WRITE-FAILED " + path)
 			}
 		}
-	case "identity":
-		fmt.Printf("EUID=%d UID=%d\n", os.Geteuid(), os.Getuid())
 	case "fork":
 		var children []*exec.Cmd
 		started := 0
@@ -152,14 +152,6 @@ func TestExecutableCannotWriteElsewhere(t *testing.T) {
 	output := runHelper(t, copyOfThisBinary(t, "write", 0o755), "write")
 	if strings.Contains(output, "WRITE-OK") || strings.Count(output, "WRITE-FAILED") != 4 {
 		t.Fatalf("작업 자리의 실행 파일이 /work/tmp 밖에 썼다:\n%s", output)
-	}
-}
-
-// setuid 를 단 사본도 권한을 얻지 못한다(nosuid · no-new-privileges · 능력 0).
-func TestSetuidCopyDoesNotGainPrivileges(t *testing.T) {
-	output := runHelper(t, copyOfThisBinary(t, "suid", 0o4755), "identity")
-	if !strings.Contains(output, "EUID=10001 UID=10001") {
-		t.Fatalf("setuid 사본의 신원:\n%s\nwant EUID=10001 UID=10001", output)
 	}
 }
 
