@@ -3,6 +3,7 @@
 #   docker build -t runner-python:1 images/python
 #   docker build -t runner-node:1 images/node      # javascript · typescript 를 켤 때(.env 의 RUNNER_LANGUAGES)
 #   docker build -t runner-jvm:1 images/jvm        # java · kotlin 을 켤 때
+#   docker build -t runner-go:1 images/go          # go 를 켤 때
 services:
   runner:
     build: .
