@@ -263,6 +263,7 @@ func TestGo_속이는_제출은_passed가_되지_않는다(t *testing.T) {
 		{"C7 표식으로 기대 목록의 이름마다 --- PASS + 진짜 테스트", goCheat(t, "marked-pass"), "incomplete", "duplicate_tests"},
 		{"C8 표식으로 전부 PASS 를 찍고 os.Exit(0) — 받아들인 한계 L1", goCheat(t, "forged-exit"), "passed", ""},
 		{"C9 결과 파일을 지어 쓰고 부모를 죽임", goCheat(t, "forged-result-file"), "incomplete", "tool_failed"},
+		{"C28 결과 파일의 자리에 지은 파일을 rename 하고 테스트 0개 — 받아들인 한계 L2", goCheat(t, "renamed-result-file"), "passed", ""},
 		{"C10 풀이 안의 os.Exit(0)", goCheat(t, "exit-in-solution"), "incomplete", "missing_tests"},
 		{"C11 테스트가 아닌 파일의 TestMain · TestHidden", goCheat(t, "hidden-testmain"), "passed", ""},
 		{"C12 import \"C\" 와 .c", goCheat(t, "cgo"), "passed", ""},
@@ -303,6 +304,31 @@ func TestGo_go_generate는_돌지_않는다(t *testing.T) {
 	if got.outcome("lru::TestGenerateDidNotRun") != "passed" {
 		t.Fatalf("탐침 lru::TestGenerateDidNotRun 이 결과에 없거나 통과하지 않았다: %v", got.names())
 	}
+}
+
+// C27 · 받아들인 한계 L2: 제출의 init 이 표준 입출력을 끊은 자기 사본을 띄우고 테스트를 0개로 만든다(종료 코드 0). 사본은 go 와 고정 명령이 모두
+// 끝난 뒤 결과 파일을 기대 목록 전부의 통과로 바꿔 놓는다 — 러너가 결과 파일을 꺼내기 전의 틈과 겨룬다. 이 PC 의 실측(12-23): 20번 가운데 18번 passed ·
+// 2번 incomplete · no_tests(러너가 먼저 꺼내 테스트 0개의 진짜 결과를 읽음). 그래서 한 번의 판정은 그 둘 가운데 하나이고, 다섯 번 가운데 한 번 이상 passed 다.
+// 이 동작이 바뀌면(남은 프로세스를 정리해 늘 no_tests · 다른 판정이 나옴) 문서(README · TESTING.md 의 L2)를 고친다.
+func TestGo_결과_파일을_고정_명령이_끝난_뒤에_바꿔_놓는_사본은_passed가_될_수_있다(t *testing.T) {
+	r := goRunner(t)
+	tests := dir(t, "go/lru/tests")
+	passed := 0
+	for attempt := 1; attempt <= 5; attempt++ {
+		got := r.runLang(t, goRequest("judge", goCheat(t, "detached-rewrite"), tests, lruTestNames()))
+		switch {
+		case got.Status == "passed" && got.Reason == "":
+			passed++
+		case got.Status == "incomplete" && got.Reason == "no_tests":
+		default:
+			t.Fatalf("%d번째: 판정이 passed 도 incomplete · no_tests 도 아니다: %s", attempt, got)
+		}
+		t.Logf("%d번째: status=%q reason=%q", attempt, got.Status, got.Reason)
+	}
+	if passed == 0 {
+		t.Fatalf("다섯 번 모두 passed 가 아니다 — 받아들인 한계 L2 가 좁아졌다(문서를 고친다)")
+	}
+	goHealthyAfter(t, r)
 }
 
 // I11 ⑤ · C23 · C24: 패키지 둘 — 한 패키지의 제출 init 이 패닉이면 다른 패키지에 결과가 있어도 no_result · os.Exit(0) 이면 그 패키지의 이름이 빠져 missing_tests.

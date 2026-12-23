@@ -671,7 +671,7 @@ ImageJVM string // RUNNER_IMAGE_JVM — 기본 runner-jvm:1 · java · kotlin �
 | `blackbox/go_volume_test.go` | 실제 Docker 로 여섯 언어의 볼륨 옵션 · 엔진이 다시 만든 볼륨(Python · Go)의 옵션과 표지 | I2 · I3 · I4 |
 | `blackbox/python_noexec_test.go` · `testdata/iso/noexec` | Python 의 `/work/tmp` 에서 실행할 수 없음(새 탐침) | I2 |
 | `blackbox/go_isolation_test.go` · `testdata/go/iso/*` | 네트워크 · 쓰기 · uid · 능력 · 환경 · 프로세스 · 메모리 · 작업 자리의 실행 파일 | I5 · I6 · I7 |
-| `blackbox/go_judge_test.go` | 모범 답안 · 시작 코드 · 이름 · 빌드 실패 · 빌드 단계에서 돌지 않음 · 빌드 도중 메모리 초과 · `tool_failed` · 결과의 꼴 · 거절 C1 ~ C4 · 덮어쓰기 C5 · 속이는 제출 C6 ~ C26 · 시간 마감 · 1MiB | I8 · I9 · I11 ~ I15 |
+| `blackbox/go_judge_test.go` | 모범 답안 · 시작 코드 · 이름 · 빌드 실패 · 빌드 단계에서 돌지 않음 · 빌드 도중 메모리 초과 · `tool_failed` · 결과의 꼴 · 거절 C1 ~ C4 · 덮어쓰기 C5 · 속이는 제출 C6 ~ C28 · 시간 마감 · 1MiB | I8 · I9 · I11 ~ I15 |
 | `blackbox/go_image_test.go` | 러너를 거치지 않고 이미지의 고정 명령을 — 오래된 수정 시각 · 표준 라이브러리 · 오래된 캐시 | I16 |
 | `blackbox/go_languages_test.go` | 켜지 않으면 422 · `/health` 의 `images.go` · 공백 | I18 |
 
@@ -682,7 +682,7 @@ L1 ~ L6 은 모두 "테스트와 풀이가 한 테스트 바이너리에서 돈�
 | # | 한계 | 통과로 가는가 | 고정하는 시험 |
 |---|---|---|---|
 | L1 | 표식 바이트로 기대 목록 전부의 `--- PASS` + `PASS` 를 지어 찍고 `os.Exit(0)` | **간다**(judge `passed`) | C8 |
-| L2 | 결과 파일을 직접 쓰기 | 부모를 죽이면 종료 137 → `tool_failed`. `go` 의 쓰기 자리에 맞춰 섞는 꼴은 만들어 보지 않음 | C9 |
+| L2 | 결과 파일을 직접 쓰기 | **간다**(judge `passed` — L1 과 같은 등급). ① `init()` 이 지은 파일을 결과 파일의 자리로 rename(`go` 는 고정 명령의 셸이 열어 둔 옛 파일에 계속 쓴다) + `os.Args` 에 `-test.run=^$`(테스트 0개 → 종료 0) → 늘 `passed`(이 PC 10/10) ② 표준 입출력을 끊은 자기 사본이 `go` 와 고정 명령이 모두 끝난 뒤에 rename + ①의 `-test.run=^$` → 러너가 꺼내기 전의 틈과 겨뤄 20번 가운데 18번 `passed` · 2번 `incomplete` · `no_tests`(러너가 먼저 꺼냄). 부모(`go`)를 죽이는 꼴은 종료 137 → `tool_failed` | C28(①) · C27 `TestGo_결과_파일을_고정_명령이…`(②) · C9 |
 | L3 | `init()` 이 `os.Args` 에 `-test.run` · `-test.skip` · `-test.count` · `-test.v=false` | 혼자서는 가지 않는다(`missing_tests` · `duplicate_tests`) · L1 과 합치면 간다 | C17 ~ C20 |
 | L4 | 테스트 단계의 코드가 펼친 캐시 · `$WORK` 를 바꿔 뒤 패키지를 흔듦 | 실측에서는 `go` 가 죽어 `no_result` · 통과로 속이는 힘은 L1 과 같다 | C25 |
 | L5 | 패키지의 `init()` 이 `os.Exit(0)` → 테스트 0개로 `pass` | judge 는 `missing_tests` · baseline 에서는 조용히 빠진다 | C24 · `mixed-exit-zero.jsonl` |
