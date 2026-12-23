@@ -4,7 +4,8 @@
 // exec 로 언어의 고정 명령 → 결과 파일(과 빌드 실패의 표식)을 archive API 로 꺼냄 → 판정 → 컨테이너와 볼륨을 지움(어떤 끝에서도).
 // tmpfs 마운트(--tmpfs)에는 archive API 로 넣을 수 없어서(실측 — TESTING.md) tmpfs 를 쓰는 볼륨을 쓴다.
 // 컨테이너의 설정은 이 파일의 상수 · 언어 설정(internal/language) · 러너의 설정(언어마다의 이미지)에서 온다 —
-// 요청의 글은 language 로 그 덩어리를 고를 뿐 이미지 · 명령 · 마운트 · 런타임 · 상한을 고르지 못한다. 격리는 언어와 상관없이 하나다.
+// 요청의 글은 language 로 그 덩어리를 고를 뿐 이미지 · 명령 · 마운트 · 런타임 · 상한을 고르지 못한다. 격리는 언어와 상관없이 하나이고,
+// 작업 자리의 noexec 하나만 언어 설정의 칸(RunsWorkspaceExecutables — Go)으로 갈린다(workVolumeDriverOptions).
 package execution
 
 import (
@@ -34,14 +35,14 @@ const (
 
 // 실행의 상한(명세 §14 "실행" · §15).
 const (
-	preparationAllowance = 10 * time.Second // 벽시계 상한 = time_limit_seconds + 준비 여유
-	memoryLimitBytes     = 512 << 20        // swap 을 같게 둬 swap 0
-	processLimit         = 128
-	cpuNanoUnits         = 1_000_000_000 // CPU 1.0
-	workVolumeOptions    = "size=64m,mode=0755,uid=0,gid=0,nosuid,nodev,noexec"
-	containerLogMaxSize  = "256k"
-	MaxResultFileBytes   = 1 << 20
-	engineChangeTimeout  = 15 * time.Second // 엔진의 상태를 바꾸는 호출 하나의 기한(요청의 취소와 무관 — 명세 §17)
+	preparationAllowance  = 10 * time.Second // 벽시계 상한 = 실행의 시작부터 time_limit_seconds + 준비 여유 — 빌드 단계도 이 안
+	memoryLimitBytes      = 512 << 20        // swap 을 같게 둬 swap 0
+	processLimit          = 128
+	cpuNanoUnits          = 1_000_000_000                                 // CPU 1.0
+	workVolumeBaseOptions = "size=64m,mode=0755,uid=0,gid=0,nosuid,nodev" // noexec 는 workVolumeDriverOptions 가 언어 설정의 칸으로 붙인다
+	containerLogMaxSize   = "256k"
+	MaxResultFileBytes    = 1 << 20
+	engineChangeTimeout   = 15 * time.Second // 엔진의 상태를 바꾸는 호출 하나의 기한(요청의 취소와 무관 — 명세 §17)
 )
 
 // ErrShuttingDown 은 러너가 내려가는 중(SIGTERM)이라 실행을 끊은 까닭 — 요청 맥락의 뿌리를 이 까닭으로 끊는다(cmd/runner).
@@ -131,8 +132,9 @@ func (executor *Executor) Run(requestContext context.Context, parsed *submission
 		return stoppedResult
 	}
 	requestedVolumeName = volumeName
+	volumeOptions := workVolumeDriverOptions(settings.RunsWorkspaceExecutables)
 	if err := changeEngine(func(ctx context.Context) error {
-		return executor.Engine.CreateVolume(ctx, volumeName, map[string]string{"type": "tmpfs", "device": "tmpfs", "o": workVolumeOptions}, labels)
+		return executor.Engine.CreateVolume(ctx, volumeName, volumeOptions, labels)
 	}); err != nil {
 		return fail("볼륨 만들기", err)
 	}
@@ -142,7 +144,7 @@ func (executor *Executor) Run(requestContext context.Context, parsed *submission
 	}
 	requestedContainerName = containerName
 	if err := changeEngine(func(ctx context.Context) (err error) {
-		containerID, err = executor.Engine.CreateContainer(ctx, containerName, executor.containerConfiguration(volumeName, labels, executor.Images[parsed.Language], settings.Environment))
+		containerID, err = executor.Engine.CreateContainer(ctx, containerName, executor.containerConfiguration(volumeName, volumeOptions, labels, executor.Images[parsed.Language], settings.Environment))
 		return err
 	}); err != nil {
 		return fail("컨테이너 만들기", err)
@@ -233,9 +235,19 @@ func (executor *Executor) Run(requestContext context.Context, parsed *submission
 	return result
 }
 
+// workVolumeDriverOptions 는 작업 볼륨(tmpfs)의 옵션 — 옵션을 만드는 유일한 곳이다. 볼륨 만들기(DriverOpts)와 컨테이너의 마운트(DriverConfig)가
+// 이 값 하나를 함께 쓴다. noexec 는 언어 설정의 칸 하나로만 갈린다 — 테스트 실행 파일을 작업 자리에서 돌리는 언어(Go)만 뺀다(명세 12-23 덧붙임).
+func workVolumeDriverOptions(runsWorkspaceExecutables bool) map[string]string {
+	options := workVolumeBaseOptions
+	if !runsWorkspaceExecutables {
+		options += ",noexec"
+	}
+	return map[string]string{"type": "tmpfs", "device": "tmpfs", "o": options}
+}
+
 // containerConfiguration 은 컨테이너의 설정 — 모두 상수 · 언어 설정 · 러너의 설정에서 온다.
 // 주 프로세스는 기다리기만 한다(sleep). 고정 명령은 파일을 넣은 뒤 exec 로 돈다.
-func (executor *Executor) containerConfiguration(volumeName string, labels map[string]string, image string, environment []string) map[string]any {
+func (executor *Executor) containerConfiguration(volumeName string, volumeOptions, labels map[string]string, image string, environment []string) map[string]any {
 	hostConfiguration := map[string]any{
 		"NetworkMode":    "none",
 		"ReadonlyRootfs": true,
@@ -250,9 +262,13 @@ func (executor *Executor) containerConfiguration(volumeName string, labels map[s
 		"LogConfig":      map[string]any{"Type": "json-file", "Config": map[string]string{"max-size": containerLogMaxSize, "max-file": "1"}},
 		"Mounts": []map[string]any{{
 			"Type": "volume", "Source": volumeName, "Target": workDirectory,
-			// 표지를 마운트에도 싣는다 — 러너가 끊고 볼륨을 지운 뒤에 엔진이 컨테이너를 만들면 엔진이 이 이름의 볼륨을 다시 만드는데,
-			// 그때도 표지가 붙어 1분마다의 정리가 고를 수 있다(명세 §18). 볼륨이 이미 있으면 엔진은 이 표지를 쓰지 않는다.
-			"VolumeOptions": map[string]any{"NoCopy": true, "Labels": labels},
+			// 표지와 볼륨의 옵션을 마운트에도 싣는다 — 러너가 끊고 볼륨을 지운 뒤에 엔진이 컨테이너를 만들면 엔진이 이 이름의 볼륨을 다시 만드는데,
+			// 그때도 표지가 붙어 1분마다의 정리가 고를 수 있고(명세 §18) 같은 옵션의 tmpfs 다(§27 지적 7 — DriverConfig 가 없으면 엔진 기본의
+			// 옵션 없는 볼륨이다, 실측). 볼륨이 이미 있으면 엔진은 이 표지 · 옵션을 쓰지 않는다(있는 볼륨의 것이 이긴다).
+			"VolumeOptions": map[string]any{
+				"NoCopy": true, "Labels": labels,
+				"DriverConfig": map[string]any{"Name": "local", "Options": volumeOptions},
+			},
 		}},
 	}
 	if executor.Runtime != "" {
@@ -315,7 +331,7 @@ func (executor *Executor) readFile(runContext context.Context, containerID, path
 // 단순화: 엔진이 engineChangeTimeout 안에 답하지 않으면 그 호출은 끊긴다 — 러너는 곧바로 쥔 이름으로 지우기를 부르지만
 // 그 뒤에 엔진이 만든 컨테이너와, 그 컨테이너를 만들며 엔진이 다시 만든 볼륨(마운트에 실은 표지가 붙는다)은 남는다.
 // 둘 다 표지(runner.owner · runner.created)와 이름(runner-)으로 1분마다의 정리가 7분 뒤 지운다.
-// 다시 만들어진 볼륨은 tmpfs 가 아닌 엔진 기본의 볼륨이다(그 컨테이너는 러너가 시작하지 않는다).
+// 다시 만들어진 볼륨은 마운트에 실은 옵션(DriverConfig)대로 같은 옵션의 tmpfs 다(그 컨테이너는 러너가 시작하지 않는다).
 // 엔진이 15초 넘게 붙잡히는 일이 잦아지면 기한을 다시 본다.
 func changeEngine(call func(ctx context.Context) error) error {
 	ctx, cancel := context.WithTimeout(context.Background(), engineChangeTimeout)

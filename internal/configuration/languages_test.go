@@ -35,7 +35,7 @@ func TestLoad_RUNNER_LANGUAGES가_틀리면_그_이름을_담은_오류(t *testi
 		"python,python",                    // 겹침
 		"javascript,typescript,javascript", // 겹침
 		"python,cobol",                     // 모르는 이름
-		"go",                               // 이번 범위 밖의 언어(아직 모른다 — P7-2b 에서 java 가 아는 이름이 되어 바꿨다)
+		"cobol",                            // 모르는 이름 하나만(P7-2b 에서 java · P7-5a 에서 go 가 아는 이름이 되어 바꿨다)
 		"Java",                             // 대소문자(java 는 소문자만)
 		"java,kotlin,java",                 // 겹침(JVM)
 		"Python",                           // 대소문자

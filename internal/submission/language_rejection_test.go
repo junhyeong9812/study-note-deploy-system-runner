@@ -48,7 +48,8 @@ func TestParse_언어의_이름은_python_javascript_typescript만(t *testing.T)
 		}
 	}
 	// P7-2b(12-05): java · kotlin 은 이제 러너가 아는 이름이다(jvm_rejection_test.go) — 이 목록에서 "java" 를 뺐다(계약이 바뀌었다).
-	for _, language := range []string{"JavaScript", "TypeScript", "js", "ts", "node", "", "javascript ", "Java", "Kotlin", "jvm", "go"} {
+	// P7-5a(12-23): go 도 아는 이름이다(go_rejection_test.go) — "go" 를 "cobol" 로 바꿨다.
+	for _, language := range []string{"JavaScript", "TypeScript", "js", "ts", "node", "", "javascript ", "Java", "Kotlin", "jvm", "cobol"} {
 		if _, invalid := Parse(bodyFor(t, language, nil, nil)); invalid == nil || invalid.Reason != ReasonBadLanguage {
 			t.Errorf("language=%q: %v, want bad_language", language, invalid)
 		}

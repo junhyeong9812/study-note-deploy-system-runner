@@ -37,7 +37,7 @@ func TestLookup_언어마다_종료_코드를_보는지와_이미지_설정의_�
 			}
 		})
 	}
-	for _, unknown := range []string{"", "Python", "node", "js", "Java", "Kotlin", "jvm", "kt", "go", "rust"} {
+	for _, unknown := range []string{"", "Python", "node", "js", "Java", "Kotlin", "jvm", "kt", "cobol", "rust"} {
 		if _, ok := Lookup(unknown); ok {
 			t.Errorf("Lookup(%q) 를 안다고 한다", unknown)
 		}
