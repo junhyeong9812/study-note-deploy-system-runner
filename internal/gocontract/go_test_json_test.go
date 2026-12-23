@@ -99,6 +99,32 @@ func TestParseGoTestJSON_결과의_차례는_끝_이벤트가_나온_차례다(t
 	}
 }
 
+// R15 · R8: 끝이 없는 테스트는 맨 뒤에 그 run 의 차례로 — 같은 이름이 앞에서 돌고 끝났으면 그 첫 run 의 자리가 아니다.
+// 입력: run A → pass A → run B → run A → 패키지 fail. 끝나지 않은 것은 B(셋째 줄) · A(넷째 줄)의 차례.
+// 깨지면 빨강: 이름을 처음 본 run 의 차례로 두면 A, B 가 된다.
+func TestParseGoTestJSON_끝이_없는_테스트는_그_run의_차례로_맨_뒤에(t *testing.T) {
+	document := []byte(strings.Join([]string{
+		`{"Action":"start","Package":"p"}`,
+		`{"Action":"run","Package":"p","Test":"TestA"}`,
+		`{"Action":"pass","Package":"p","Test":"TestA"}`,
+		`{"Action":"run","Package":"p","Test":"TestB"}`,
+		`{"Action":"run","Package":"p","Test":"TestA"}`,
+		`{"Action":"fail","Package":"p"}`,
+	}, "\n"))
+	results, err := verdict.ParseGoTestJSON(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for _, result := range results {
+		lines = append(lines, result.Name+" = "+result.Outcome)
+	}
+	want := []string{"p::TestA = passed", "p::TestB = error", "p::TestA = error"}
+	if strings.Join(lines, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("차례:\n%s\nwant:\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 // 설계 (자)-1 · I12: Go 가 준 Test 값을 / 로 가르고 조각마다 \ → \\ · : → \: 로 적어 :: 로 잇는다 — 한 실행 안에서 Go 의 이름이 다르면 러너의 이름도 다르다.
 // 깨지면 빨강: R14 의 : 적기를 빼면 TestNames/a::b 와 TestNames/a/b 가 겹치고 · \ 적기를 빼면 back\slash 의 글자가 달라진다.
 func TestParseGoTestJSON_테스트_이름은_되돌릴_수_있게_적어_한_실행_안에서_겹치지_않는다(t *testing.T) {

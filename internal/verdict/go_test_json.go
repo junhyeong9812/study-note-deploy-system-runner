@@ -43,8 +43,7 @@ func ParseGoTestJSON(document []byte) ([]TestResult, error) {
 		return state
 	}
 	outputs := map[goTestKey]*strings.Builder{}
-	openRuns := map[goTestKey]int{}
-	var runOrder []goTestKey
+	var openRuns []goTestKey // 끝나지 않은 run 을 run 이벤트의 차례로(같은 이름이 다시 돌면 그 run 의 자리에 다시 든다 — R15)
 	packageEnds := 0
 
 	// R0: 받은 바이트 전부를 줄로 가른다 — bufio.Scanner 는 줄 상한(64KiB)에서 멈춰 뒤의 줄이 조용히 빠질 수 있다.
@@ -79,10 +78,7 @@ func ParseGoTestJSON(document []byte) ([]TestResult, error) {
 		key := goTestKey{event.Package, event.Test}
 		switch event.Action {
 		case "run": // R5
-			if _, seen := openRuns[key]; !seen {
-				runOrder = append(runOrder, key)
-			}
-			openRuns[key]++
+			openRuns = append(openRuns, key)
 		case "output": // R7 — frame 줄(=== RUN · --- PASS 등)은 빼고 이어 붙인다(test2json 이 긴 줄을 나눠 싣는다)
 			if event.OutputType == "frame" {
 				continue
@@ -97,8 +93,11 @@ func ParseGoTestJSON(document []byte) ([]TestResult, error) {
 			if result.Outcome != OutcomePassed {
 				result.Message = TruncateUTF8(output, MaxMessageBytes)
 			}
-			if openRuns[key] > 0 {
-				openRuns[key]--
+			for index, open := range openRuns { // 끝은 그 이름의 가장 앞선 run 을 닫는다
+				if open == key {
+					openRuns = append(openRuns[:index], openRuns[index+1:]...)
+					break
+				}
 			}
 			results = append(results, result)
 			state.resultCount++
@@ -107,18 +106,16 @@ func ParseGoTestJSON(document []byte) ([]TestResult, error) {
 	}
 
 	// R8: 시작만 있고 끝이 없는 테스트(패닉 · 끊긴 테스트)는 error — run 의 차례로 맨 뒤에.
-	for _, key := range runOrder {
-		for open := openRuns[key]; open > 0; open-- {
-			message := takeOutput(outputs, key)
-			if message != "" && !strings.HasSuffix(message, "\n") {
-				message += "\n"
-			}
-			results = append(results, TestResult{
-				Name: goTestName(key.packagePath, key.test), Outcome: OutcomeError,
-				Message: TruncateUTF8(message+"runner: 이 테스트의 끝을 알리는 이벤트가 없다(패닉 · 끊긴 테스트)", MaxMessageBytes),
-			})
-			packages[key.packagePath].resultCount++
+	for _, key := range openRuns {
+		message := takeOutput(outputs, key)
+		if message != "" && !strings.HasSuffix(message, "\n") {
+			message += "\n"
 		}
+		results = append(results, TestResult{
+			Name: goTestName(key.packagePath, key.test), Outcome: OutcomeError,
+			Message: TruncateUTF8(message+"runner: 이 테스트의 끝을 알리는 이벤트가 없다(패닉 · 끊긴 테스트)", MaxMessageBytes),
+		})
+		packages[key.packagePath].resultCount++
 	}
 
 	if packageEnds == 0 {
