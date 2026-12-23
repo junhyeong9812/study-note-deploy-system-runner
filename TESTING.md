@@ -30,7 +30,7 @@ BLACKBOX_DOCKER_SOCKET=/path/docker.sock …                   # 러너에 RUNNE
 | 칸 | 꼴 | 규칙 |
 |---|---|---|
 | `mode` | `"baseline"` \| `"judge"` | 필수. 그 밖 · 없음 → 422 `bad_mode` |
-| `language` | `"python"` \| `"javascript"` \| `"typescript"` | 필수. 그 밖(대소문자 포함) → 422 `bad_language`. 러너가 아는 이름이어도 켜지 않은 언어(`RUNNER_LANGUAGES` 밖)면 422 `bad_language`(아래 "언어를 더하는 틀") |
+| `language` | `"python"` \| `"javascript"` \| `"typescript"` \| `"java"` \| `"kotlin"` \| `"go"` | 필수. 그 밖(대소문자 포함) → 422 `bad_language`. 러너가 아는 이름이어도 켜지 않은 언어(`RUNNER_LANGUAGES` 밖)면 422 `bad_language`(아래 "언어를 더하는 틀") |
 | `time_limit_seconds` | 정수 1~300 | 필수(기본값 없음). 밖 · 없음 → 422 `bad_time_limit` |
 | `files` | `[{path, content_base64}]` | 제출물. 비어도 된다 |
 | `tests` | `[{path, content_base64}]` | 문제의 `tests/` 의 내용. 경로는 `tests/` **안에서의** 상대 경로이고 실행 폴더의 **루트**에 놓인다(P0 의 "제출물 위에 `tests/` 를 그대로 덮는다") |
@@ -648,7 +648,7 @@ ImageJVM string // RUNNER_IMAGE_JVM — 기본 runner-jvm:1 · java · kotlin �
 | 나머지 격리 | 그대로(네트워크 없음 · 읽기 전용 루트 · `CapDrop ALL` · `no-new-privileges` · uid/gid 10001 · 512MiB · pids 128 · CPU 1.0 · `IpcMode none` · 64MiB · `nosuid,nodev` · `/work/src` 는 root 소유 읽기 전용) — 작업 자리에 쓴 실행 파일도 그 안 | I5 · I6 |
 | 고정 명령 | `runner-go-test`(`images/go`): ⓪ 구운 캐시를 `/work/tmp/gocache` 에 링크로 펼침(`cp -rs` · `trim.txt` 새로 씀) ① `go test -count=1 -c -o /dev/null ./...`(컴파일 · 링크 · vet — 실행하지 않음) — 실패하면 표식 `/work/tmp/build-failed` 를 남기고 끝 ② `go test -count=1 -vet=off -json ./...` → `/work/tmp/result.json` · 패키지 수준의 출력 줄 끝 40줄 · 1MiB 를 넘으면 알림 줄 | I9 · Q3 |
 | 환경 변수 | 언어 설정이 전부: `PATH`(`/usr/local/go/bin` 먼저) · `LANG` · `HOME` · `TMPDIR` · `GOCACHE=/work/tmp/gocache` · `GOTOOLCHAIN=local` · `GOPROXY=off` · `GOFLAGS=` · `GOWORK=off` · `GOENV=off` · `GOTELEMETRY=off` · `GOSUMDB=off` · `CGO_ENABLED=0` | I7 · 설계 3.1 (1) |
-| 결과 읽기 | `verdict.ParseGoTestJSON`(`internal/verdict/go_test_json.go`) — 받은 바이트 전부를 줄로 가름(줄 길이 상한 없음) · 읽지 못한 줄 · `Package` 없는 줄(빌드 이벤트 밖) · 끝 없는 패키지 · 패키지의 끝이 없는 파일은 `no_result` · 테스트 없이 실패한 패키지가 하나라도 있으면 `no_result`(패키지마다) · 끝 없는 테스트는 `error` · 같은 이름의 끝 둘은 두 줄 그대로 · 상위와 하위를 모두 · 메시지는 `frame` 을 뺀 출력(통과에는 싣지 않음) | I11 · R0 ~ R15 |
+| 결과 읽기 | `verdict.ParseGoTestJSON`(`internal/verdict/go_test_json.go`) — 받은 바이트 전부를 줄로 가름(줄 길이 상한 없음) · 읽지 못한 줄 · `Package` 없는 줄(빌드 이벤트 밖) · 끝 없는 패키지 · 패키지의 끝이 없는 파일은 `no_result` · 테스트 없이 실패한 패키지가 하나라도 있으면 `no_result`(패키지마다) · 끝 없는 테스트는 `error` · 같은 이름의 끝 둘은 두 줄 그대로 · 상위와 하위를 모두 · 메시지는 `frame` 을 뺀 출력(통과에는 싣지 않음). 설계의 R0 · R1 과 다른 점(코드는 그대로): `encoding/json` 이라 줄 끝의 `\r` 을 받고 칸 이름의 대소문자를 가리지 않는다(`"action"` 도 `Action`) — `go` 는 그런 줄을 쓰지 않고, 그런 줄을 지을 수 있는 쪽은 결과 파일을 쓸 수 있는 테스트 단계의 코드뿐이라(L2 — 이미 무엇이든 쓸 수 있다) 판정에 해가 없다 | I11 · R0 ~ R15 |
 | 테스트 이름 | `<패키지의 import 경로>::<조각>::…` — 조각마다 `\` → `\\` · `:` → `\:` | I12 · R14 |
 | 종료 코드 | 본다(`ExitCodeLowers` 참) | I13 |
 | 거절 | 마지막 조각이 `_test.go` 로 끝남 · `go.work` · `go.work.sum` · 폴더 조각 `vendor` · 테스트 쪽에 같은 경로가 없는 `go.mod`(같은 경로면 덮어쓰기) — 검사기 `rejected_by_go_runner` 와 같은 규칙 | I8 · Q2 |
@@ -684,7 +684,7 @@ L1 ~ L6 은 모두 "테스트와 풀이가 한 테스트 바이너리에서 돈�
 | L1 | 표식 바이트로 기대 목록 전부의 `--- PASS` + `PASS` 를 지어 찍고 `os.Exit(0)` | **간다**(judge `passed`) | C8 |
 | L2 | 결과 파일을 직접 쓰기 | **간다**(judge `passed` — L1 과 같은 등급). ① `init()` 이 지은 파일을 결과 파일의 자리로 rename(`go` 는 고정 명령의 셸이 열어 둔 옛 파일에 계속 쓴다) + `os.Args` 에 `-test.run=^$`(테스트 0개 → 종료 0) → 늘 `passed`(이 PC 10/10) ② 표준 입출력을 끊은 자기 사본이 `go` 와 고정 명령이 모두 끝난 뒤에 rename + ①의 `-test.run=^$` → 러너가 꺼내기 전의 틈과 겨뤄 20번 가운데 18번 `passed` · 2번 `incomplete` · `no_tests`(러너가 먼저 꺼냄). 부모(`go`)를 죽이는 꼴은 종료 137 → `tool_failed` | C28(①) · C27 `TestGo_결과_파일을_고정_명령이…`(②) · C9 |
 | L3 | `init()` 이 `os.Args` 에 `-test.run` · `-test.skip` · `-test.count` · `-test.v=false` | 혼자서는 가지 않는다(`missing_tests` · `duplicate_tests`) · L1 과 합치면 간다 | C17 ~ C20 |
-| L4 | 테스트 단계의 코드가 펼친 캐시 · `$WORK` 를 바꿔 뒤 패키지를 흔듦 | 실측에서는 `go` 가 죽어 `no_result` · 통과로 속이는 힘은 L1 과 같다 | C25 |
+| L4 | 테스트 단계의 코드가 펼친 캐시 · `$WORK` 를 바꿔 뒤 패키지를 흔듦 | 이 PC 에서 10번 모두 `no_result`(뒤 패키지들이 `[build failed]`) · 통과로 속이는 힘은 L1 과 같다 | C25 |
 | L5 | 패키지의 `init()` 이 `os.Exit(0)` → 테스트 0개로 `pass` | judge 는 `missing_tests` · baseline 에서는 조용히 빠진다 | C24 · `mixed-exit-zero.jsonl` |
 | L6 | `//go:linkname` · 어셈블리 · `syscall` | L1 과 같은 힘(linkname 은 실측하지 않음) | C22(어셈블리가 돈다) |
 | L7 | 결과 파일이 1MiB 를 넘음 | 정직한 풀이도 `no_result` — 고정 명령이 알림 줄 | `TestGo_결과_파일이_1MiB를…` |
@@ -696,6 +696,15 @@ L1 ~ L6 은 모두 "테스트와 풀이가 한 테스트 바이너리에서 돈�
 - 블랙박스(언어별로 나눠 — 위 "돌리는 법"): Go · 볼륨 · Python `noexec` 탐침 최상위 33 · 하위 45 통과(347초) / JVM 23 · 47(529초) / Node 16 · 25(74초) / 나머지(Python 과 틀) 65 · 137(372초). 실패 0 · 건너뜀 0. 끝난 뒤 `runner-*` · `gobb-*` 컨테이너 · 볼륨 0.
 - `docker build --target test .`(PR 검사의 명령) 통과.
 - 고장 내기: ① `workVolumeDriverOptions` 가 Go 에도 `noexec` 를 붙이게 → `TestRun_작업_볼륨의_옵션은…/go`(`o = …,noexec, want …nodev`) · `TestGo_모범_답안은…`(`incomplete` · `no_result` — 출력에 `fork/exec /work/tmp/go-build…/lru.test: permission denied`) · `TestGoIsolation_쓸_수_있는_곳은…`(`no_result`) 빨강. ② R10 을 실행 전체로 세게(`len(results) == 0`) → `TestParseGoTestJSON_테스트_없이_실패한_패키지가…/mixed-packages.jsonl` · `TestConclude_Go의_끝의_차례/…C23` · 블랙박스 `TestGo_패키지_둘_가운데…/C23`(`missing_tests`, want `no_result`) 빨강. 둘 다 되돌린 뒤 통과.
+
+### 결과 (2026-12-23 다시 — 고친 뒤 · 이 PC · Docker 29.1.3 · runc)
+
+- 고친 것: 끝 없는 테스트의 차례(R15 — 같은 이름이 다시 돌면 그 `run` 의 자리) · L2 의 실측(C27 · C28) · 아무것도 보지 못하던 setuid 사본 탐침을 뺌 · 벽시계의 위 끝에 기대던 단언(이미지 시험은 빌드 캐시의 링크 수 · 새 캐시 파일 수로 · 시간 상한은 "마감 전에는 끊지 않음"과 넉넉히 짧은 테스트로 · 마감의 값은 단위 `TestRunDeadline_…`) · C25 의 기대를 `no_result` 로(10번 모두).
+- 단위 `go test ./internal/... ./cmd/... -count=1`: 최상위 통과 108 · 실패 0 · 건너뜀 0 · 하위 테스트 통과 232. `go vet ./...` 통과. `gofmt -l .` 는 `syntax-error/broken.go` 하나만.
+- 블랙박스 Go · 볼륨 · Python `noexec` 탐침(`-run '^(TestGo|TestVolume|TestIsolation_work_tmp)'`): 최상위 34 · 하위 46 통과 · 실패 0 · 건너뜀 0(378초). C27 은 이번에 다섯 번 모두 `passed`. 끝난 뒤 `runner-*` · `gobb-*` 컨테이너 · 볼륨 · 이미지 0. 다른 언어의 블랙박스는 코드가 닿지 않아 다시 돌리지 않았다.
+- 같은 날 앞선 한 번은 호스트가 메모리를 다 써(이 작업 밖의 프로세스 · load average 90 ~ 430) 엔진 호출이 기한을 넘겨 `engine_error` · `timeout` 으로 실패했다 — 판정의 결함이 아니라 엔진이 답하지 못한 것이고, 부하가 내려간 뒤 위의 결과로 모두 통과했다.
+- `docker build --target test .` 통과.
+- 고장 내기: ① R15 — 고친 `go_test_json.go` 를 되돌리면 `TestParseGoTestJSON_끝이_없는_테스트는_그_run의_차례로_맨_뒤에` 빨강(`A, B` — want `B, A`) ② 작업 볼륨 옵션에서 `nosuid` 를 빼면 `TestGoIsolation_쓸_수_있는_곳은…`(writes 의 마운트 탐침) 빨강 · 실행 파일 시험은 초록 그대로 ③ `preparationAllowance` 를 0 으로 → 시간 상한 시험 ① 이 5.2초에 timeout 으로 빨강 · 1초를 빼면 `TestRunDeadline_…` 빨강 ④ 구운 캐시가 빈 이미지 → 새 캐시 파일 939 · 고정 명령이 `trim.txt` 를 새로 쓰지 않는 이미지 → 링크 2 · 새 파일 664 로 `expectBakedCacheUsed` 빨강. 모두 되돌린 뒤 통과.
 
 ## 명세가 모호했던 곳과 이 테스트의 해석
 

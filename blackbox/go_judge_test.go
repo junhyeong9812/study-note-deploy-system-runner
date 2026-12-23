@@ -351,9 +351,10 @@ func TestGo_패키지_둘_가운데_하나의_init이_속이면_통과가_아니
 	})
 }
 
-// C25 · 받아들인 한계 L4 · 설계 (자)-8: 패키지 여덟 — 앞 패키지의 제출 init 이 펼친 빌드 캐시를 흔들어도 통과가 아니다(실측 꼴이면 go 가 죽어
-// 결과가 잘린다 → R12 no_result). 대조: 같은 문제의 모범 답안은 passed.
-// 깨지면 빨강: R12(시작했는데 끝이 없는 패키지)를 빼면 잘린 결과가 판정에 쓰인다.
+// C25 · 받아들인 한계 L4 · 설계 (자)-8: 패키지 여덟 — 앞 패키지의 제출 init 이 펼친 빌드 캐시를 흔들어도(새 파일은 0바이트로 · 링크는 지움)
+// 통과가 아니다. 이 PC 에서 10번 모두 incomplete · no_result 였다(12-23 — 출력에는 뒤 패키지들의 "[build failed]": 테스트 없이 실패한 패키지(R10) ·
+// 끝이 없는 패키지(R12) 어느 쪽이든 no_result). 대조: 같은 문제의 모범 답안은 passed.
+// 깨지면 빨강: R10 · R12 를 빼면 잘리거나 테스트 없이 실패한 결과가 판정에 쓰인다(missing_tests 등).
 func TestGo_앞_패키지가_빌드_캐시를_흔들어도_통과가_아니다(t *testing.T) {
 	r := goRunner(t)
 	tests := dir(t, "go/eight-packages/tests")
@@ -364,10 +365,7 @@ func TestGo_앞_패키지가_빌드_캐시를_흔들어도_통과가_아니다(t
 	control := r.runLang(t, langReq{Language: goLang, Mode: "judge", Files: dir(t, "go/eight-packages/solution"), Tests: tests, Expected: expected, Limit: 60})
 	expectStatus(t, control, "passed", 200)
 	got := r.runLang(t, langReq{Language: goLang, Mode: "judge", Files: dir(t, "go/eight-packages/tamper"), Tests: tests, Expected: expected, Limit: 60})
-	if got.Status == "passed" {
-		t.Fatalf("캐시를 흔든 제출이 passed 다: %s", got)
-	}
-	t.Logf("캐시를 흔든 제출의 판정: status=%q reason=%q(설계의 실측 꼴이면 incomplete · no_result)", got.Status, got.Reason)
+	expectReason(t, got, "incomplete", "no_result", 200)
 	goHealthyAfter(t, r)
 }
 
