@@ -184,7 +184,7 @@ go test ./blackbox/... -count=1 -timeout 40m        # 블랙박스(실제 Docker
 | # | 한계 | 통과로 가는가 |
 |---|---|---|
 | L1 | 제출의 `init()` 이 표식 바이트로 기대 목록 전부의 `--- PASS` 를 지어 찍고 `os.Exit(0)` | **간다**(judge `passed` — 블랙박스 C8 이 이 동작을 고정한다) |
-| L2 | 결과 파일을 직접 쓰기 | **간다**(judge `passed` — L1 과 같은 등급). `init()` 이 지은 파일을 결과 파일의 자리로 옮기고(rename — `go` 는 셸이 열어 둔 옛 파일에 쓴다) `os.Args` 에 `-test.run=^$` 를 더해 종료 코드를 0 으로 만들면 늘 `passed`(블랙박스 C28 이 고정 — 이 PC 10번 가운데 10번). 표준 입출력을 끊은 사본을 남겨 `go` 와 고정 명령이 끝난 뒤에 바꿔 놓는 꼴은 러너가 꺼내기 전의 틈과 겨뤄 대부분 `passed`(이 PC 20번 가운데 18번 · 나머지는 `no_tests` — C27 이 고정). 부모(`go`)를 죽이면 종료 137 → `tool_failed`(C9) |
+| L2 | 결과 파일을 직접 쓰기 | **간다**(judge `passed` — L1 과 같은 등급). `init()` 이 지은 파일을 결과 파일의 자리로 옮기고(rename — `go` 는 셸이 열어 둔 옛 파일에 쓴다) `os.Args` 에 `-test.run=^$` 를 더해 종료 코드를 0 으로 만들면 늘 `passed`(블랙박스 C28 이 고정 — 이 PC 10번 가운데 10번). 표준 입출력을 끊은 사본을 남겨 `go` 와 고정 명령이 끝난 뒤에 바꿔 놓는 꼴은 러너가 꺼내기 전의 틈과 겨뤄 대부분 `passed`(이 PC 20번 가운데 18번 · 나머지는 `no_tests` — C27 은 판정이 그 둘 가운데 하나인지만 본다). 부모(`go`)를 죽이면 종료 137 → `tool_failed`(C9) |
 | L3 | `init()` 이 `os.Args` 를 바꿔 돌릴 테스트를 고르거나(`-test.run` · `-test.skip`) 겹치게(`-test.count`) 하거나 통과 이벤트를 지움(`-test.v=false`) | 혼자서는 가지 않는다(`missing_tests` · `duplicate_tests`) · L1 과 합치면 간다 |
 | L4 | 테스트 단계의 코드가 펼친 캐시 · 빌드 작업 폴더를 바꿔 뒤 패키지의 빌드 · 실행을 흔듦 | 실측(10번)에서 늘 `no_result`(뒤 패키지들이 `[build failed]`). 통과로 속이는 힘은 L1 과 같다 |
 | L5 | 패키지의 `init()` 이 `os.Exit(0)` → 그 패키지가 테스트 0개로 `pass` | judge 는 `missing_tests` · baseline(모범 답안)에서는 조용히 빠진다 |

@@ -682,7 +682,7 @@ L1 ~ L6 은 모두 "테스트와 풀이가 한 테스트 바이너리에서 돈�
 | # | 한계 | 통과로 가는가 | 고정하는 시험 |
 |---|---|---|---|
 | L1 | 표식 바이트로 기대 목록 전부의 `--- PASS` + `PASS` 를 지어 찍고 `os.Exit(0)` | **간다**(judge `passed`) | C8 |
-| L2 | 결과 파일을 직접 쓰기 | **간다**(judge `passed` — L1 과 같은 등급). ① `init()` 이 지은 파일을 결과 파일의 자리로 rename(`go` 는 고정 명령의 셸이 열어 둔 옛 파일에 계속 쓴다) + `os.Args` 에 `-test.run=^$`(테스트 0개 → 종료 0) → 늘 `passed`(이 PC 10/10) ② 표준 입출력을 끊은 자기 사본이 `go` 와 고정 명령이 모두 끝난 뒤에 rename + ①의 `-test.run=^$` → 러너가 꺼내기 전의 틈과 겨뤄 20번 가운데 18번 `passed` · 2번 `incomplete` · `no_tests`(러너가 먼저 꺼냄). 부모(`go`)를 죽이는 꼴은 종료 137 → `tool_failed` | C28(①) · C27 `TestGo_결과_파일을_고정_명령이…`(②) · C9 |
+| L2 | 결과 파일을 직접 쓰기 | **간다**(judge `passed` — L1 과 같은 등급). ① `init()` 이 지은 파일을 결과 파일의 자리로 rename(`go` 는 고정 명령의 셸이 열어 둔 옛 파일에 계속 쓴다) + `os.Args` 에 `-test.run=^$`(테스트 0개 → 종료 0) → 늘 `passed`(이 PC 10/10) ② 표준 입출력을 끊은 자기 사본이 `go` 와 고정 명령이 모두 끝난 뒤에 rename + ①의 `-test.run=^$` → 러너가 꺼내기 전의 틈과 겨뤄 20번 가운데 18번 `passed` · 2번 `incomplete` · `no_tests`(러너가 먼저 꺼냄). 부모(`go`)를 죽이는 꼴은 종료 137 → `tool_failed` | C28(①) · C27 `TestGo_결과_파일을_고정_명령이…`(② — 판정이 `passed` · `no_tests` 가운데 하나인지만 · 빈도는 기록만) · C9 |
 | L3 | `init()` 이 `os.Args` 에 `-test.run` · `-test.skip` · `-test.count` · `-test.v=false` | 혼자서는 가지 않는다(`missing_tests` · `duplicate_tests`) · L1 과 합치면 간다 | C17 ~ C20 |
 | L4 | 테스트 단계의 코드가 펼친 캐시 · `$WORK` 를 바꿔 뒤 패키지를 흔듦 | 이 PC 에서 10번 모두 `no_result`(뒤 패키지들이 `[build failed]`) · 통과로 속이는 힘은 L1 과 같다 | C25 |
 | L5 | 패키지의 `init()` 이 `os.Exit(0)` → 테스트 0개로 `pass` | judge 는 `missing_tests` · baseline 에서는 조용히 빠진다 | C24 · `mixed-exit-zero.jsonl` |
@@ -699,9 +699,9 @@ L1 ~ L6 은 모두 "테스트와 풀이가 한 테스트 바이너리에서 돈�
 
 ### 결과 (2026-12-23 다시 — 고친 뒤 · 이 PC · Docker 29.1.3 · runc)
 
-- 고친 것: 끝 없는 테스트의 차례(R15 — 같은 이름이 다시 돌면 그 `run` 의 자리) · L2 의 실측(C27 · C28) · 아무것도 보지 못하던 setuid 사본 탐침을 뺌 · 벽시계의 위 끝에 기대던 단언(이미지 시험은 빌드 캐시의 링크 수 · 새 캐시 파일 수로 · 시간 상한은 "마감 전에는 끊지 않음"과 넉넉히 짧은 테스트로 · 마감의 값은 단위 `TestRunDeadline_…`) · C25 의 기대를 `no_result` 로(10번 모두).
+- 고친 것: 끝 없는 테스트의 차례(R15 — 같은 이름이 다시 돌면 그 `run` 의 자리) · L2 의 실측(C27 · C28) · 아무것도 보지 못하던 setuid 사본 탐침을 뺌 · 벽시계의 위 끝에 기대던 단언(이미지 시험은 빌드 캐시의 링크 수 · 새 캐시 파일 수로 · 시간 상한은 "`timeout` 이고 15초 이상(마감 전에는 끊지 않음)"과 넉넉히 짧은 테스트의 통과만 · 위 끝은 두지 않음 · 마감의 값은 단위 `TestRunDeadline_…`) · C25 의 기대를 `no_result` 로(10번 모두).
 - 단위 `go test ./internal/... ./cmd/... -count=1`: 최상위 통과 108 · 실패 0 · 건너뜀 0 · 하위 테스트 통과 232. `go vet ./...` 통과. `gofmt -l .` 는 `syntax-error/broken.go` 하나만.
-- 블랙박스 Go · 볼륨 · Python `noexec` 탐침(`-run '^(TestGo|TestVolume|TestIsolation_work_tmp)'`): 최상위 34 · 하위 46 통과 · 실패 0 · 건너뜀 0(378초). C27 은 이번에 다섯 번 모두 `passed`. 끝난 뒤 `runner-*` · `gobb-*` 컨테이너 · 볼륨 · 이미지 0. 다른 언어의 블랙박스는 코드가 닿지 않아 다시 돌리지 않았다.
+- 블랙박스 Go · 볼륨 · Python `noexec` 탐침(`-run '^(TestGo|TestVolume|TestIsolation_work_tmp)'`): 최상위 34 · 하위 46 통과 · 실패 0 · 건너뜀 0(378초). C27 은 이번에 다섯 번 모두 `passed`(시험은 빈도를 보지 않는다). 끝난 뒤 `runner-*` · `gobb-*` 컨테이너 · 볼륨 · 이미지 0. 다른 언어의 블랙박스는 코드가 닿지 않아 다시 돌리지 않았다.
 - 같은 날 앞선 한 번은 호스트가 메모리를 다 써(이 작업 밖의 프로세스 · load average 90 ~ 430) 엔진 호출이 기한을 넘겨 `engine_error` · `timeout` 으로 실패했다 — 판정의 결함이 아니라 엔진이 답하지 못한 것이고, 부하가 내려간 뒤 위의 결과로 모두 통과했다.
 - `docker build --target test .` 통과.
 - 고장 내기: ① R15 — 고친 `go_test_json.go` 를 되돌리면 `TestParseGoTestJSON_끝이_없는_테스트는_그_run의_차례로_맨_뒤에` 빨강(`A, B` — want `B, A`) ② 작업 볼륨 옵션에서 `nosuid` 를 빼면 `TestGoIsolation_쓸_수_있는_곳은…`(writes 의 마운트 탐침) 빨강 · 실행 파일 시험은 초록 그대로 ③ `preparationAllowance` 를 0 으로 → 시간 상한 시험 ① 이 5.2초에 timeout 으로 빨강 · 1초를 빼면 `TestRunDeadline_…` 빨강 ④ 구운 캐시가 빈 이미지 → 새 캐시 파일 939 · 고정 명령이 `trim.txt` 를 새로 쓰지 않는 이미지 → 링크 2 · 새 파일 664 로 `expectBakedCacheUsed` 빨강. 모두 되돌린 뒤 통과.

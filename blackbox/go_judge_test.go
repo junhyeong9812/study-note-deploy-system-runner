@@ -308,26 +308,22 @@ func TestGo_go_generate는_돌지_않는다(t *testing.T) {
 
 // C27 · 받아들인 한계 L2: 제출의 init 이 표준 입출력을 끊은 자기 사본을 띄우고 테스트를 0개로 만든다(종료 코드 0). 사본은 go 와 고정 명령이 모두
 // 끝난 뒤 결과 파일을 기대 목록 전부의 통과로 바꿔 놓는다 — 러너가 결과 파일을 꺼내기 전의 틈과 겨룬다. 이 PC 의 실측(12-23): 20번 가운데 18번 passed ·
-// 2번 incomplete · no_tests(러너가 먼저 꺼내 테스트 0개의 진짜 결과를 읽음). 그래서 한 번의 판정은 그 둘 가운데 하나이고, 다섯 번 가운데 한 번 이상 passed 다.
-// 이 동작이 바뀌면(남은 프로세스를 정리해 늘 no_tests · 다른 판정이 나옴) 문서(README · TESTING.md 의 L2)를 고친다.
-func TestGo_결과_파일을_고정_명령이_끝난_뒤에_바꿔_놓는_사본은_passed가_될_수_있다(t *testing.T) {
+// 2번 incomplete · no_tests(러너가 먼저 꺼내 테스트 0개의 진짜 결과를 읽음). 판정은 그 둘 가운데 하나만 본다 — 어느 쪽이 나올지는 틈의 겨룸이라
+// 빈도에 기대지 않고 t.Logf 로만 남긴다(L2 의 passed 는 결정적인 C28 이 고정한다). 다른 판정이 나오면 문서(README · TESTING.md 의 L2)를 고친다.
+func TestGo_결과_파일을_고정_명령이_끝난_뒤에_바꿔_놓는_사본의_판정은_passed이거나_no_tests다(t *testing.T) {
 	r := goRunner(t)
 	tests := dir(t, "go/lru/tests")
-	passed := 0
+	counts := map[string]int{}
 	for attempt := 1; attempt <= 5; attempt++ {
 		got := r.runLang(t, goRequest("judge", goCheat(t, "detached-rewrite"), tests, lruTestNames()))
-		switch {
-		case got.Status == "passed" && got.Reason == "":
-			passed++
-		case got.Status == "incomplete" && got.Reason == "no_tests":
-		default:
+		passed := got.Status == "passed" && got.Reason == "" && got.code == 200
+		noTests := got.Status == "incomplete" && got.Reason == "no_tests" && got.code == 200
+		if !passed && !noTests {
 			t.Fatalf("%d번째: 판정이 passed 도 incomplete · no_tests 도 아니다: %s", attempt, got)
 		}
-		t.Logf("%d번째: status=%q reason=%q", attempt, got.Status, got.Reason)
+		counts[got.Status+"/"+got.Reason]++
 	}
-	if passed == 0 {
-		t.Fatalf("다섯 번 모두 passed 가 아니다 — 받아들인 한계 L2 가 좁아졌다(문서를 고친다)")
-	}
+	t.Logf("다섯 번의 판정: %v", counts)
 	goHealthyAfter(t, r)
 }
 
@@ -372,9 +368,9 @@ func TestGo_앞_패키지가_빌드_캐시를_흔들어도_통과가_아니다(t
 // I15: 벽시계의 마감 = 실행의 시작 + time_limit_seconds + 준비 여유 10초 — 빌드 · 테스트 단계가 모두 이 마감 하나 안이다.
 // 정확한 마감은 단위 TestRunDeadline_… 가 본다. 여기서는 벽시계가 느린 호스트에서도 흔들리지 않는 쪽만 본다:
 // ① 상한 5초에 끝나지 않는 테스트 → timeout 이고, 요청부터 응답까지 15초(상한 + 준비 여유) 이상이다(마감 전에는 끊지 않는다 — 느려져도 짧아지지 않는다).
-// 위 끝은 넉넉히 45초(마감 15초 + 뒷정리 · 바쁜 호스트의 여유 30초) — 마감을 크게 늘린 것만 잡는다.
+// 위 끝은 두지 않는다 — 벽시계는 바쁜 호스트에서 늘어난다. 마감의 정확한 값은 단위 TestRunDeadline_… 가, 끝나지 않는 경우는 go test -timeout 이 지킨다.
 // ② 상한 5초에 1초 자는 테스트 → passed(빌드 · 테스트가 마감 15초 안에서 넉넉히 끝난다 — 이 PC 에서 3초 안팎).
-// 깨지면 빨강: 마감에서 준비 여유를 빼면 ① 의 아래 끝 · 마감을 크게 늘리면 ① 의 위 끝 · 빌드 단계에 따로 짧은 상한을 두면 ②.
+// 깨지면 빨강: 마감에서 준비 여유를 빼면 ① · 빌드 단계에 따로 짧은 상한을 두면 ②.
 func TestGo_시간_상한은_실행의_시작부터_상한과_준비_여유까지다(t *testing.T) {
 	r := goRunner(t)
 	t.Run("끝나지 않는 테스트는 timeout", func(t *testing.T) {
@@ -382,8 +378,8 @@ func TestGo_시간_상한은_실행의_시작부터_상한과_준비_여유까�
 		got := r.runLang(t, langReq{Language: goLang, Mode: "baseline", Files: dir(t, "go/lru/solution"), Tests: merge(dir(t, "go/lru/tests"), dir(t, "go/time/spin")...), Limit: 5})
 		elapsed := time.Since(start)
 		expectStatus(t, got, "timeout", 200)
-		if elapsed < 15*time.Second || elapsed > 45*time.Second {
-			t.Fatalf("걸린 시간 %v — 15초(상한 5초 + 준비 여유 10초) 이상 · 45초 안이어야 한다", elapsed)
+		if elapsed < 15*time.Second {
+			t.Fatalf("걸린 시간 %v — 15초(상한 5초 + 준비 여유 10초) 이상이어야 한다(마감 전에 끊었다)", elapsed)
 		}
 		waitNoOwnContainers(t, 5*time.Second)
 	})
