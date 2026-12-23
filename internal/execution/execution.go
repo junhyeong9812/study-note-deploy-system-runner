@@ -100,8 +100,7 @@ func (executor *Executor) Run(requestContext context.Context, parsed *submission
 	volumeName := namePrefix + "work-" + suffix
 	labels := map[string]string{LabelOwner: OwnerValue, LabelCreated: strconv.FormatInt(startedAt.Unix(), 10)}
 
-	deadline := startedAt.Add(time.Duration(parsed.TimeLimitSeconds)*time.Second + preparationAllowance)
-	runContext, cancelRun := context.WithDeadline(requestContext, deadline)
+	runContext, cancelRun := context.WithDeadline(requestContext, runDeadline(startedAt, parsed.TimeLimitSeconds))
 	defer cancelRun()
 
 	// 준비 단계의 뒷정리(명세 §17 — 구조로):
@@ -233,6 +232,11 @@ func (executor *Executor) Run(requestContext context.Context, parsed *submission
 	}
 	result.Status, result.Reason, result.Tests = verdict.Conclude(ending, settings.ReadResult, expected)
 	return result
+}
+
+// runDeadline 은 벽시계의 마감 — 실행의 시작 + time_limit_seconds + 준비 여유. 빌드 · 테스트 단계(고정 명령 하나)가 이 마감 하나를 쓴다(설계 p7-5a I15).
+func runDeadline(startedAt time.Time, timeLimitSeconds int) time.Time {
+	return startedAt.Add(time.Duration(timeLimitSeconds)*time.Second + preparationAllowance)
 }
 
 // workVolumeDriverOptions 는 작업 볼륨(tmpfs)의 옵션 — 옵션을 만드는 유일한 곳이다. 볼륨 만들기(DriverOpts)와 컨테이너의 마운트(DriverConfig)가

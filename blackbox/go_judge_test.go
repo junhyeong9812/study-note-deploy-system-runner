@@ -371,10 +371,12 @@ func TestGo_앞_패키지가_빌드_캐시를_흔들어도_통과가_아니다(t
 	goHealthyAfter(t, r)
 }
 
-// I15: 벽시계의 마감 = 실행의 시작 + time_limit_seconds + 준비 여유 10초 — 빌드 · 테스트 단계가 모두 이 안이다.
-// ① 상한 5초에 끝나지 않는 테스트 → timeout · 요청부터 응답까지 5초 이상 · 17초(15초 + 2초) 안.
-// ② 상한 5초에 7초 자고 통과하는 테스트 → passed(준비 여유가 빌드 · 테스트에도 쓰인다는 지금의 계약 — 이 PC 에서 준비는 2초 안팎).
-// 깨지면 빨강: 마감에서 준비 여유를 빼면 ② 가 timeout · 마감을 늘리면 ① 의 위 끝.
+// I15: 벽시계의 마감 = 실행의 시작 + time_limit_seconds + 준비 여유 10초 — 빌드 · 테스트 단계가 모두 이 마감 하나 안이다.
+// 정확한 마감은 단위 TestRunDeadline_… 가 본다. 여기서는 벽시계가 느린 호스트에서도 흔들리지 않는 쪽만 본다:
+// ① 상한 5초에 끝나지 않는 테스트 → timeout 이고, 요청부터 응답까지 15초(상한 + 준비 여유) 이상이다(마감 전에는 끊지 않는다 — 느려져도 짧아지지 않는다).
+// 위 끝은 넉넉히 45초(마감 15초 + 뒷정리 · 바쁜 호스트의 여유 30초) — 마감을 크게 늘린 것만 잡는다.
+// ② 상한 5초에 1초 자는 테스트 → passed(빌드 · 테스트가 마감 15초 안에서 넉넉히 끝난다 — 이 PC 에서 3초 안팎).
+// 깨지면 빨강: 마감에서 준비 여유를 빼면 ① 의 아래 끝 · 마감을 크게 늘리면 ① 의 위 끝 · 빌드 단계에 따로 짧은 상한을 두면 ②.
 func TestGo_시간_상한은_실행의_시작부터_상한과_준비_여유까지다(t *testing.T) {
 	r := goRunner(t)
 	t.Run("끝나지 않는 테스트는 timeout", func(t *testing.T) {
@@ -382,13 +384,13 @@ func TestGo_시간_상한은_실행의_시작부터_상한과_준비_여유까�
 		got := r.runLang(t, langReq{Language: goLang, Mode: "baseline", Files: dir(t, "go/lru/solution"), Tests: merge(dir(t, "go/lru/tests"), dir(t, "go/time/spin")...), Limit: 5})
 		elapsed := time.Since(start)
 		expectStatus(t, got, "timeout", 200)
-		if elapsed < 5*time.Second || elapsed > 15*time.Second+2*time.Second {
-			t.Fatalf("걸린 시간 %v — 5초 이상 · 17초(상한 5초 + 준비 여유 10초 + 2초) 안이어야 한다", elapsed)
+		if elapsed < 15*time.Second || elapsed > 45*time.Second {
+			t.Fatalf("걸린 시간 %v — 15초(상한 5초 + 준비 여유 10초) 이상 · 45초 안이어야 한다", elapsed)
 		}
 		waitNoOwnContainers(t, 5*time.Second)
 	})
-	t.Run("상한 5초에 7초 자는 테스트는 준비 여유 안이라 passed", func(t *testing.T) {
-		got := r.runLang(t, langReq{Language: goLang, Mode: "baseline", Files: dir(t, "go/lru/solution"), Tests: merge(dir(t, "go/lru/tests"), dir(t, "go/time/sleep-seven")...), Limit: 5})
+	t.Run("상한 5초에 1초 자는 테스트는 passed", func(t *testing.T) {
+		got := r.runLang(t, langReq{Language: goLang, Mode: "baseline", Files: dir(t, "go/lru/solution"), Tests: merge(dir(t, "go/lru/tests"), dir(t, "go/time/sleep-one")...), Limit: 5})
 		expectStatus(t, got, "passed", 200)
 	})
 	goHealthyAfter(t, r)
