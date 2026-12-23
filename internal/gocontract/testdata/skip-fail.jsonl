@@ -1,0 +1,19 @@
+{"Time":"2026-12-22T23:49:50.175315791Z","Action":"start","Package":"lru"}
+{"Time":"2026-12-22T23:49:50.179866049Z","Action":"run","Package":"lru","Test":"TestPass"}
+{"Time":"2026-12-22T23:49:50.179963817Z","Action":"output","Package":"lru","Test":"TestPass","Output":"=== RUN   TestPass\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:49:50.18000282Z","Action":"output","Package":"lru","Test":"TestPass","Output":"    skip_test.go:5: a log line from a passing test\n"}
+{"Time":"2026-12-22T23:49:50.180017986Z","Action":"output","Package":"lru","Test":"TestPass","Output":"--- PASS: TestPass (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:49:50.180025889Z","Action":"pass","Package":"lru","Test":"TestPass","Elapsed":0}
+{"Time":"2026-12-22T23:49:50.180043807Z","Action":"run","Package":"lru","Test":"TestSkip"}
+{"Time":"2026-12-22T23:49:50.180049315Z","Action":"output","Package":"lru","Test":"TestSkip","Output":"=== RUN   TestSkip\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:49:50.180056326Z","Action":"output","Package":"lru","Test":"TestSkip","Output":"    skip_test.go:7: not on this machine\n"}
+{"Time":"2026-12-22T23:49:50.180064807Z","Action":"output","Package":"lru","Test":"TestSkip","Output":"--- SKIP: TestSkip (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:49:50.18007176Z","Action":"skip","Package":"lru","Test":"TestSkip","Elapsed":0}
+{"Time":"2026-12-22T23:49:50.180078092Z","Action":"run","Package":"lru","Test":"TestFail"}
+{"Time":"2026-12-22T23:49:50.180082974Z","Action":"output","Package":"lru","Test":"TestFail","Output":"=== RUN   TestFail\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:49:50.180089693Z","Action":"output","Package":"lru","Test":"TestFail","Output":"    skip_test.go:9: want 1, got 2\n","OutputType":"error"}
+{"Time":"2026-12-22T23:49:50.180098898Z","Action":"output","Package":"lru","Test":"TestFail","Output":"--- FAIL: TestFail (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:49:50.180105229Z","Action":"fail","Package":"lru","Test":"TestFail","Elapsed":0}
+{"Time":"2026-12-22T23:49:50.180111045Z","Action":"output","Package":"lru","Output":"FAIL\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:49:50.180776994Z","Action":"output","Package":"lru","Output":"FAIL\tlru\t0.005s\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:49:50.180823041Z","Action":"fail","Package":"lru","Elapsed":0.006}

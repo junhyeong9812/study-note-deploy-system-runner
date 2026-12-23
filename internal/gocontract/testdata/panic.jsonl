@@ -1,0 +1,30 @@
+{"Time":"2026-12-22T23:49:46.482556217Z","Action":"start","Package":"lru"}
+{"Time":"2026-12-22T23:49:46.487812473Z","Action":"run","Package":"lru","Test":"TestBefore"}
+{"Time":"2026-12-22T23:49:46.487944123Z","Action":"output","Package":"lru","Test":"TestBefore","Output":"=== RUN   TestBefore\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:49:46.48799773Z","Action":"output","Package":"lru","Test":"TestBefore","Output":"--- PASS: TestBefore (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:49:46.488022841Z","Action":"pass","Package":"lru","Test":"TestBefore","Elapsed":0}
+{"Time":"2026-12-22T23:49:46.488043005Z","Action":"run","Package":"lru","Test":"TestParent"}
+{"Time":"2026-12-22T23:49:46.488053279Z","Action":"output","Package":"lru","Test":"TestParent","Output":"=== RUN   TestParent\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:49:46.488064795Z","Action":"run","Package":"lru","Test":"TestParent/child"}
+{"Time":"2026-12-22T23:49:46.488073806Z","Action":"output","Package":"lru","Test":"TestParent/child","Output":"=== RUN   TestParent/child\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:49:46.488087629Z","Action":"output","Package":"lru","Test":"TestParent/child","Output":"--- FAIL: TestParent/child (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:49:46.488100015Z","Action":"fail","Package":"lru","Test":"TestParent/child","Elapsed":0}
+{"Time":"2026-12-22T23:49:46.488110015Z","Action":"output","Package":"lru","Test":"TestParent","Output":"--- FAIL: TestParent (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:49:46.490237044Z","Action":"output","Package":"lru","Test":"TestParent","Output":"panic: runtime error: index out of range [3] with length 0 [recovered, repanicked]\n"}
+{"Time":"2026-12-22T23:49:46.490289509Z","Action":"output","Package":"lru","Test":"TestParent","Output":"\n"}
+{"Time":"2026-12-22T23:49:46.49030144Z","Action":"output","Package":"lru","Test":"TestParent","Output":"goroutine 7 [running]:\n"}
+{"Time":"2026-12-22T23:49:46.490318928Z","Action":"output","Package":"lru","Test":"TestParent","Output":"testing.tRunner.func1.2({0x6ca5f0, 0x2148cc622048})\n"}
+{"Time":"2026-12-22T23:49:46.490332878Z","Action":"output","Package":"lru","Test":"TestParent","Output":"\t/usr/local/go/src/testing/testing.go:2125 +0x232\n"}
+{"Time":"2026-12-22T23:49:46.490342253Z","Action":"output","Package":"lru","Test":"TestParent","Output":"testing.tRunner.func1()\n"}
+{"Time":"2026-12-22T23:49:46.490351345Z","Action":"output","Package":"lru","Test":"TestParent","Output":"\t/usr/local/go/src/testing/testing.go:2128 +0x329\n"}
+{"Time":"2026-12-22T23:49:46.490359846Z","Action":"output","Package":"lru","Test":"TestParent","Output":"panic({0x6ca5f0?, 0x2148cc622048?})\n"}
+{"Time":"2026-12-22T23:49:46.490372303Z","Action":"output","Package":"lru","Test":"TestParent","Output":"\t/usr/local/go/src/runtime/panic.go:859 +0x125\n"}
+{"Time":"2026-12-22T23:49:46.490382195Z","Action":"output","Package":"lru","Test":"TestParent","Output":"lru_test.TestParent.func1(0x2148cc71e6c8?)\n"}
+{"Time":"2026-12-22T23:49:46.490398606Z","Action":"output","Package":"lru","Test":"TestParent","Output":"\t/work/src/panic_test.go:10 +0x9\n"}
+{"Time":"2026-12-22T23:49:46.490408605Z","Action":"output","Package":"lru","Test":"TestParent","Output":"testing.tRunner(0x2148cc71e6c8, 0x6d5ee8)\n"}
+{"Time":"2026-12-22T23:49:46.490417669Z","Action":"output","Package":"lru","Test":"TestParent","Output":"\t/usr/local/go/src/testing/testing.go:2195 +0xea\n"}
+{"Time":"2026-12-22T23:49:46.490427438Z","Action":"output","Package":"lru","Test":"TestParent","Output":"created by testing.(*T).Run in goroutine 6\n"}
+{"Time":"2026-12-22T23:49:46.490436775Z","Action":"output","Package":"lru","Test":"TestParent","Output":"\t/usr/local/go/src/testing/testing.go:2260 +0x4d4\n"}
+{"Time":"2026-12-22T23:49:46.491381877Z","Action":"fail","Package":"lru","Test":"TestParent","Elapsed":0}
+{"Time":"2026-12-22T23:49:46.491438443Z","Action":"output","Package":"lru","Output":"FAIL\tlru\t0.008s\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:49:46.491461555Z","Action":"fail","Package":"lru","Elapsed":0.009}

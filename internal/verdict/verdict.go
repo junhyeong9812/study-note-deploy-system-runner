@@ -1,4 +1,4 @@
-// Package verdict 는 결과 파일(JUnit XML)을 읽어 판정한다(명세 §14 "판정" · §15 "판정의 대조" · §27 · §28 "끝의 차례").
+// Package verdict 는 결과 파일(JUnit XML · Go 의 go test -json)을 읽어 판정한다(명세 §14 "판정" · §15 "판정의 대조" · §27 · §28 "끝의 차례").
 // 통과는 결과 파일의 테스트 이름과 결과로만 정한다 — 종료 코드는 그 언어 설정이 볼 때 passed 를 낮추는 데에만 쓴다(Conclude).
 package verdict
 
@@ -45,8 +45,8 @@ type TestResult struct {
 	DurationSeconds float64 `json:"duration_seconds"`
 }
 
-// ErrUnreadable 은 결과 파일을 XML 로 읽지 못한 것(깨짐).
-var ErrUnreadable = errors.New("결과 파일을 JUnit XML 로 읽지 못했다")
+// ErrUnreadable 은 결과 파일을 그 언어의 꼴(JUnit XML · go test -json)로 읽지 못한 것(깨짐 · 잘림).
+var ErrUnreadable = errors.New("결과 파일을 읽지 못했다")
 
 type junitText struct {
 	Message string `xml:"message,attr"`
@@ -137,7 +137,7 @@ func ParseJUnit(document []byte) ([]TestResult, error) {
 // nodeSourcePrefix 는 Node 의 <testcase file="…"> 에서 떼는 실행 폴더(execution 의 /work/src — 고정 명령이 그곳에서 돈다).
 const nodeSourcePrefix = "/work/src/"
 
-// ErrFailedSuiteWithoutTests 는 실패한 묶음(failures · errors 가 0 이 아님) 아래에 <testcase> 가 하나도 없는 결과 —
+// ErrFailedSuiteWithoutTests 는 실패한 묶음(failures · errors 가 0 이 아님 · Go 는 패키지의 fail) 아래에 테스트가 하나도 없는 결과 —
 // 무엇이 실패했는지 읽을 수 없으므로 결과 파일을 읽지 못한 것으로 본다(incomplete · no_result — 명세 §27).
 var ErrFailedSuiteWithoutTests = errors.New("실패한 묶음에 testcase 가 없다")
 

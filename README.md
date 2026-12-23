@@ -1,6 +1,6 @@
 # runner — 제출한 코드를 격리 컨테이너에서 준비된 테스트로 돌린다
 
-backend 가 보낸 제출물(폴더 · 파일)과 문제의 테스트를 **제출마다 새 컨테이너**에 넣고, 요청의 언어(`python` · `javascript` · `typescript` · `java` · `kotlin`)의 고정 명령(pytest · `node --test` · `javac`/`kotlinc` + JUnit 의 독립 실행 런처)으로 돌려 결과 파일(JUnit XML)로 판정한다. 컨테이너는 네트워크 · 비밀값 · 쓸 수 있는 루트 · root · 권한이 없고, CPU · 메모리 · 프로세스 · 시간 · 출력에 상한이 있다. 끝나면(시간 초과 · 요청이 끊김 포함) 컨테이너와 그 파일을 지운 뒤에 답한다.
+backend 가 보낸 제출물(폴더 · 파일)과 문제의 테스트를 **제출마다 새 컨테이너**에 넣고, 요청의 언어(`python` · `javascript` · `typescript` · `java` · `kotlin` · `go`)의 고정 명령(pytest · `node --test` · `javac`/`kotlinc` + JUnit 의 독립 실행 런처 · `go test`)으로 돌려 결과 파일(JUnit XML · Go 는 `go test -json` 의 이벤트 줄)로 판정한다. 컨테이너는 네트워크 · 비밀값 · 쓸 수 있는 루트 · root · 권한이 없고, CPU · 메모리 · 프로세스 · 시간 · 출력에 상한이 있다. 끝나면(시간 초과 · 요청이 끊김 포함) 컨테이너와 그 파일을 지운 뒤에 답한다.
 
 Go 표준 라이브러리만 쓴다(외부 모듈 0). Docker 엔진은 유닉스 소켓 위의 HTTP 로 직접 부른다.
 
@@ -15,7 +15,7 @@ Go 표준 라이브러리만 쓴다(외부 모듈 0). Docker 엔진은 유닉스
 요청 `POST /runs`:
 
 ```json
-{"mode": "baseline|judge", "language": "python|javascript|typescript|java|kotlin", "time_limit_seconds": 60,
+{"mode": "baseline|judge", "language": "python|javascript|typescript|java|kotlin|go", "time_limit_seconds": 60,
  "files": [{"path": "lru/cache.py", "content_base64": "…"}],
  "tests": [{"path": "test_lru_cache.py", "content_base64": "…"}],
  "expected_tests": ["test_lru_cache::test_get"]}
@@ -38,27 +38,29 @@ Go 표준 라이브러리만 쓴다(외부 모듈 0). Docker 엔진은 유닉스
 | 429 | `busy` | 이미 하나가 돈다 — 기다리게 하지 않는다 |
 | 429 | `limit_reached` | 오늘의 실행 수가 `RUNNER_DAILY_LIMIT` 에 닿았다 |
 | 503 | `runner_error` | 요청한 언어의 이미지 없음(`image_missing` — 받아 오지 않는다 · 다른 언어의 이미지는 보지 않는다) · 엔진 오류(`engine_error` — 엔진의 응답을 잃음 · exec 의 출력이 틀 중간에서 끊김 포함) · 하루 수의 기록 실패(`state_error`) · 러너가 내려가는 중(SIGTERM)이라 멈춘 실행(`shutting_down`) |
-| 200 | `timeout` | 벽시계 `time_limit_seconds` + 10초를 넘겨 죽였다(종료 코드가 137 이어도 · 테스트가 끝난 뒤 결과를 꺼내다 기한이 지나도) |
+| 200 | `timeout` | 벽시계 `time_limit_seconds` + 10초를 넘겨 죽였다(종료 코드가 137 이어도 · 테스트가 끝난 뒤 결과를 꺼내다 기한이 지나도). 마감은 **실행의 시작**(러너가 실행에 든 때)부터 잰다 — 볼륨 · 컨테이너 만들기 · 파일 넣기 · 빌드 단계(컴파일) · 테스트가 모두 이 하나의 마감 안이다(언어마다 따로 주는 시간은 없다) |
 | 200 | `memory_exceeded` | Docker 의 `OOMKilled`(빌드 도중이어도) |
-| 200 | `incomplete` + `reason: build_failed` | 고정 명령의 빌드 단계(TypeScript 의 타입 검사 · Java · Kotlin 의 컴파일)가 실패했다 — 고정 명령이 남긴 단계 표식이 있고 결과 파일이 없을 때만(출력의 글로 짐작하지 않는다). `output` 에 컴파일러의 글(`TS2322` · `error: incompatible types` · `error: return type mismatch` 등). JVM 의 컴파일러가 제 힙을 다 써 `OutOfMemoryError` 로 스스로 끝난 것도 여기다(컨테이너의 상한에 걸려 죽은 것은 `memory_exceeded`) |
-| 200 | `incomplete` + `reason` | 결과 파일 없음 · 깨짐 · 1MiB 초과 · 일반 파일 아님 · Node 의 실패한 묶음에 테스트가 없음(`no_result`) · 0개(`no_tests`) · 같은 이름 두 번(`duplicate_tests` — 단 둘 가운데 하나가 pytest 의 fixture 정리 실패 `failed on teardown …` 이면 그 테스트의 한 줄 `error` 로 합친다 → `failed`) · 기대한 이름이 없음(`missing_tests`) · 기대하지 않은 이름(`unexpected_tests`) · 건너뜀 · xfail(`skipped`) |
+| 200 | `incomplete` + `reason: build_failed` | 고정 명령의 빌드 단계(TypeScript 의 타입 검사 · Java · Kotlin 의 컴파일 · Go 의 `go test -c`(컴파일 · 링크 · vet — 실행하지 않는다))가 실패했다 — 고정 명령이 남긴 단계 표식이 있고 결과 파일이 없을 때만(출력의 글로 짐작하지 않는다). `output` 에 컴파일러의 글(`TS2322` · `error: incompatible types` · `error: return type mismatch` · Go 의 `syntax error` · vet 의 글 등). JVM 의 컴파일러가 제 힙을 다 써 `OutOfMemoryError` 로 스스로 끝난 것도 여기다(컨테이너의 상한에 걸려 죽은 것은 `memory_exceeded`) |
+| 200 | `incomplete` + `reason` | 결과 파일 없음 · 깨짐 · 1MiB 초과 · 일반 파일 아님 · Node 의 실패한 묶음에 테스트가 없음 · Go 의 테스트 없이 실패한 패키지가 하나라도 있음(다른 패키지에 결과가 있어도) · Go 의 끝이 없는 패키지 · 읽지 못한 줄(`no_result`) · 0개(`no_tests`) · 같은 이름 두 번(`duplicate_tests` — 단 둘 가운데 하나가 pytest 의 fixture 정리 실패 `failed on teardown …` 이면 그 테스트의 한 줄 `error` 로 합친다 → `failed`) · 기대한 이름이 없음(`missing_tests`) · 기대하지 않은 이름(`unexpected_tests`) · 건너뜀 · xfail(`skipped`) |
 | 200 | `failed` | 실패 · 오류가 하나라도 |
-| 200 | `incomplete` + `reason: tool_failed` | 종료 코드를 보는 언어(`javascript` · `typescript` · `java` · `kotlin`)에서 결과대로면 `passed` 인데 고정 명령의 종료 코드가 0 이 아니다 — node 26 의 JUnit 리포터는 부모 테스트 · `after` 훅의 실패를 결과에 싣지 않는다(종료 코드에만 드러난다). JVM 은 묶음의 실패를 테스트의 `error` 로 싣지만(실측) 결과에 없는 실패를 잡는 그물로 켠다(예: 종료 훅의 `Runtime.halt(3)`). 종료 코드는 `passed` 를 낮추는 데에만 쓴다. Python 은 보지 않는다 |
+| 200 | `incomplete` + `reason: tool_failed` | 종료 코드를 보는 언어(`javascript` · `typescript` · `java` · `kotlin` · `go`)에서 결과대로면 `passed` 인데 고정 명령의 종료 코드가 0 이 아니다 — node 26 의 JUnit 리포터는 부모 테스트 · `after` 훅의 실패를 결과에 싣지 않는다(종료 코드에만 드러난다). JVM 은 묶음의 실패를 테스트의 `error` 로 싣지만(실측) 결과에 없는 실패를 잡는 그물로 켠다(예: 종료 훅의 `Runtime.halt(3)`). Go 는 패키지 하나라도 실패하면 1 로 끝난다(예: `TestMain` 이 테스트 뒤 `os.Exit(3)` · 결과 파일을 지어 쓰고 부모를 죽임 — 137). 종료 코드는 `passed` 를 낮추는 데에만 쓴다. Python 은 보지 않는다 |
 | 200 | `passed` | 이름이 기대 목록과 정확히 같고(baseline 은 1개 이상) 전부 통과(종료 코드를 보는 언어는 종료 코드 0 까지) |
 
-실행한 요청의 몸: `status` · `reason` · `tests[{name, outcome, message(4KiB 까지), duration_seconds}]` · `output`(표준 출력 + 오류의 끝 64KiB) · `output_truncated` · `duration_seconds` · `overwritten_paths` · `runtime` · `notice`(아래 "통과가 보장하는 범위" — 언어마다). 테스트 이름: Python = JUnit 의 `classname::name`(예: `test_boundaries::test_x[half_open]`) · Node = `<테스트 파일의 경로>::<감싼 describe 들>::<test>`(예: `sub/b.test.mjs::works` · `mathutil.test.ts::clamp::inside` — 경로는 `tests[].path` 와 같은 꼴) · Java · Kotlin = `<최상위 테스트 클래스의 온전한 이름>::<중첩 클래스들>::<테스트 이름>`(예: `MathUtilTest::clampInside()` · `shapes.ShapesTest::Inner::Deeper::works()` · `shapes.ShapesTest::valued(int)[1]` — 런처의 옛 꼴 XML 의 `classname` 을 `$` 로 가르고 `name` 을 괄호 · 매개변수의 타입 · `[번호]` 그대로 붙인다 · `@DisplayName` 은 쓰지 않는다). 결과 파일의 `<testcase>` 는 어느 깊이에 있어도 읽는다.
+실행한 요청의 몸: `status` · `reason` · `tests[{name, outcome, message(4KiB 까지), duration_seconds}]` · `output`(표준 출력 + 오류의 끝 64KiB) · `output_truncated` · `duration_seconds` · `overwritten_paths` · `runtime` · `notice`(아래 "통과가 보장하는 범위" — 언어마다). 테스트 이름: Python = JUnit 의 `classname::name`(예: `test_boundaries::test_x[half_open]`) · Node = `<테스트 파일의 경로>::<감싼 describe 들>::<test>`(예: `sub/b.test.mjs::works` · `mathutil.test.ts::clamp::inside` — 경로는 `tests[].path` 와 같은 꼴) · Java · Kotlin = `<최상위 테스트 클래스의 온전한 이름>::<중첩 클래스들>::<테스트 이름>`(예: `MathUtilTest::clampInside()` · `shapes.ShapesTest::Inner::Deeper::works()` · `shapes.ShapesTest::valued(int)[1]` — 런처의 옛 꼴 XML 의 `classname` 을 `$` 로 가르고 `name` 을 괄호 · 매개변수의 타입 · `[번호]` 그대로 붙인다 · `@DisplayName` 은 쓰지 않는다) · Go = `<패키지의 import 경로>::<조각>::<조각>…`(예: `lru::TestCacheEvictsOldest` · `lru::TestCacheGetMovesToNewest::capacity_one` — Go 가 준 테스트 이름을 `/` 로 가르고 조각마다 `\` 를 `\\` 로 · `:` 를 `\:` 로 적어 잇는다: `t.Run("a::b")` 는 `…::a\:\:b`, `t.Run("a", …t.Run("b"))` 는 `…::a::b` — 한 실행 안에서 Go 의 이름이 다르면 러너의 이름도 다르다 · 상위와 하위 테스트를 모두 싣는다). 결과 파일의 `<testcase>` 는 어느 깊이에 있어도 읽는다 · Go 의 결과 파일은 끝까지(줄 길이와 상관없이) 패키지마다 읽는다.
 
-언어마다 제 거절 규칙만 건다(Python 의 규칙은 Node · JVM 요청에, Node 의 규칙은 Python · JVM 요청에, JVM 의 규칙은 Python · Node 요청에 걸리지 않는다).
+언어마다 제 거절 규칙만 건다(한 언어의 규칙은 다른 언어의 요청에 걸리지 않는다 — 예: Python 요청의 `x_test.go` 는 받는다).
 
 **거절하는 제출 파일 — Node(`javascript` · `typescript`)**: node 26 이 저절로 줍는 테스트 파일 — 마지막 조각이 `*.test.*` · `*-test.*` · `*_test.*` · `test-*.*` · `test.*`(확장자와 상관없이 · 대소문자 그대로) 이거나 폴더 조각 하나가 `test` 인 것 · `package.json` · `tsconfig.json`(어느 깊이든 — 빌드 설정은 이미지의 것) · 조각 하나가 `node_modules` 인 경로. 테스트 파일과 같은 경로여도 거절이 먼저다.
 
 **거절하는 제출 파일 — Java · Kotlin(`java` · `kotlin` — 같은 규칙)**: 마지막 조각이 `module-info.java` · `junit-platform.properties`(어느 깊이든) · 조각 하나가 `META-INF`(어느 깊이든 · 대소문자 그대로) · 런처가 테스트 클래스로 줍는 이름의 소스 — 마지막 조각이 `.java` · `.kt` 이고 확장자를 뗀 이름이 `Test` 로 시작하거나 `Test` · `Tests` 로 끝나는 것(JUnit 의 기본 클래스 이름 무늬 · 대소문자 그대로). 테스트 파일과 같은 경로여도 거절이 먼저다(무늬가 아닌 테스트 쪽 도우미와 같은 경로는 덮어쓰기). 파일 이름만 본다 — 파일 안의 클래스 이름은 보지 않는다("통과가 보장하는 범위").
 
+**거절하는 제출 파일 — Go**: 마지막 조각이 `_test.go` 로 끝나는 것(어느 깊이든 · 대소문자 그대로 — 테스트 생성기가 줍는다) · 마지막 조각이 `go.work` · `go.work.sum` · 폴더 조각(마지막 조각을 뺀 것) 하나가 `vendor`(`vendor` 라는 이름의 파일은 받는다) · 마지막 조각이 `go.mod` 이고 테스트 쪽에 같은 경로가 없는 것(하위 `go.mod` 는 따로 된 모듈이라 그 아래가 `./...` 에서 조용히 빠진다 · 문제가 루트 `go.mod` 를 두지 않았으면 제출이 모듈 설정을 정하지 못하게). 앞의 셋은 테스트 파일과 같은 경로여도 거절이 먼저이고, `go.mod` 는 테스트 쪽에 같은 경로가 있으면 문제의 것으로 덮인다(`overwritten_paths`). 받는 것: `go.sum`(의존성이 없어 읽히지 않는다) · `testdata/` · `*.s`(Go 어셈블리 — 테스트 단계에서 Go 코드와 같은 등급) · `*.c` · `*.swig`(`CGO_ENABLED=0` 이라 빌드에서 빠진다) · `_` 로 시작하는 파일. 검사기(study-note 의 `check_notes.py`)가 같은 규칙을 쓴다.
+
 **거절하는 제출 파일 — Python**: 마지막 조각이 `conftest.py` · `pytest.ini` · `pyproject.toml` · `tox.ini` · `setup.cfg` · `setup.py` · `pytest.py` · `sitecustomize.py` · `usercustomize.py` · `*.pth` · `*.pyc` · `*.pyo`(어느 깊이든) · `__pycache__/` 아래의 모든 파일(어느 깊이든 — 내용이 UTF-8 이어도) · 최상위 이름이 `pytest` · `_pytest` · Python 3.12 표준 라이브러리 이름 · 테스트 쪽 최상위 이름(경로까지 같으면 덮어쓰기). 최상위 이름은 한 조각이면 `.py` 를 뗀 것, 두 조각 이상이면 첫 폴더.
 
 ## 한 실행의 차례
 
-1. tmpfs 를 쓰는 볼륨(`runner-work-…` · 64MiB · root 0755 · `nosuid,nodev,noexec`)을 만든다.
+1. tmpfs 를 쓰는 볼륨(`runner-work-…` · 64MiB · root 0755 · `nosuid,nodev,noexec` — **Go 만 `noexec` 가 없다**: `size=64m,mode=0755,uid=0,gid=0,nosuid,nodev`)을 만든다. 옵션은 한 곳(`workVolumeDriverOptions`)에서 만들고 언어 설정의 칸 `RunsWorkspaceExecutables` 하나로만 갈린다. 같은 옵션을 컨테이너의 마운트(`VolumeOptions.DriverConfig`)에도 싣는다 — 엔진이 볼륨을 다시 만들어도(아래 "일부러 단순하게 둔 곳") 같은 옵션의 tmpfs 다.
 2. 컨테이너(`runner-run-…`)를 대기 상태(`sleep infinity`)로 띄운다 — 네트워크 none(+`NetworkDisabled`) · 읽기 전용 루트 · uid/gid 10001 · `CapDrop: ALL` · `no-new-privileges` · 프로세스 128 · 메모리 512MiB(swap 0) · CPU 1.0 · `IpcMode: none`(/dev/shm 없음) · 로그 256KiB 하나 · 환경 변수는 코드의 고정 목록뿐 · 표지 `runner.owner=study-note-runner` · `runner.created=<유닉스 초>`.
 3. 러너가 만든 tar 를 엔진의 archive API 로 `/work` 에 푼다: `/work/src`(제출 위에 테스트를 덮은 것 — root 소유 · 파일 0444 · 폴더 0555)와 `/work/tmp`(uid 10001 · 0700 — `HOME` · `TMPDIR` · 결과 파일). 일반 파일과 폴더만 싣는다(링크 · 특수 파일 없음). 호스트의 경로를 묶지 않는다.
    - `--tmpfs` 마운트에는 archive API 로 넣을 수 없다(숨겨지거나 "읽기 전용 루트"로 거절 — 실측). tmpfs 볼륨은 도는 컨테이너에서만 보이므로 이 차례로 한다.
@@ -66,6 +68,7 @@ Go 표준 라이브러리만 쓴다(외부 모듈 0). Docker 엔진은 유닉스
    - Python: `python -P -m pytest -c /etc/runner/pytest.ini --rootdir=/work/src -p no:cacheprovider --junitxml=/work/tmp/result.xml -q`
    - Node: 이미지 안의 스크립트 `runner-node-test <javascript|typescript>`(`images/node`) — `typescript` 는 먼저 `tsc -p /etc/runner/tsconfig.json`(타입 검사만 — 코드를 돌리지 않는다)이고, 0 이 아닌 코드로 끝나면 단계 표식 `/work/tmp/build-failed` 를 남기고 테스트로 가지 않는다. 테스트는 `node --test --test-concurrency=1`(파일을 하나씩 — 함께 띄우면 메모리 상한을 넘길 수 있다)이 실행 폴더에서 기본 무늬의 테스트 파일을 줍고 JUnit 을 `/work/tmp/result.xml` 에 쓴다. 테스트 뒤에는 표식을 지운다. 컴파일러의 메모리에 따로 상한을 두지 않는다(빌드 중 메모리 초과는 `memory_exceeded`).
    - Java · Kotlin: 이미지 안의 스크립트 `runner-jvm-test <java|kotlin>`(`images/jvm` — JDK 21 · JUnit 의 독립 실행 런처 6.1.3 · kotlinc 2.5.0). ① 컴파일 — `java` 는 `javac -proc:none`(애너테이션 프로세서 끔)으로 실행 폴더의 `*.java` 전부, `kotlin` 은 `kotlinc` 로 `*.kt` 전부(다른 확장자의 소스는 컴파일하지 않는다 · 클래스는 `/work/tmp` 아래로). 0 이 아닌 코드로 끝나면 표식 `/work/tmp/build-failed` 를 남기고 테스트로 가지 않는다. ② 런처가 컴파일한 클래스의 자리만 훑어(`--scan-class-path <그 자리>` · `--include-engine=junit-jupiter`) Jupiter 테스트만 돌리고 옛 꼴 XML(`TEST-junit-jupiter.xml`)을 `/work/tmp` 아래에 남긴다. 테스트의 클래스 경로는 컴파일한 클래스 · (kotlin) kotlin-stdlib · kotlin-test(-junit5) 뿐이고 JUnit 은 런처 자신의 것이다(실행 폴더 `/work/src` 는 클래스 경로에 넣지 않는다). JVM 옵션은 이미지가 고정한다: C1(`-XX:TieredStopAtLevel=1`) · `-Djava.io.tmpdir=/work/tmp`(JVM 은 `TMPDIR` 을 보지 않는다) · **테스트를 도는 JVM 은 단언문을 켠다(`-ea`)** — 없으면 `assert` 만으로 검사하는 테스트에서 틀린 답이 `passed`(리뷰의 재현) · kotlinc 의 힙 `-Xmx256M`(kotlinc 의 기본 — 128MiB 로는 아주 작은 문제도 `OutOfMemoryError`, 실측). **JVM 은 힙에 늘 상한이 있다**(javac · 테스트의 JVM 은 컨테이너의 1/4 = 128MiB) — 컴파일러가 힙을 다 쓰면 스스로 끝나 `build_failed`(위 §28 의 "따로 상한을 두지 않는다"의 예외) · 테스트가 힙을 다 쓰면 JUnit 이 `OutOfMemoryError` 를 되던져 결과 파일 없이 끝난다(`incomplete` · `no_result` — 출력에 `OutOfMemoryError`). 힙 밖의 메모리로 컨테이너의 상한에 닿으면 `memory_exceeded`.
+   - Go: 이미지 안의 스크립트 `runner-go-test`(`images/go` — Go 1.27.5 · 판은 다중 아키텍처 목록의 digest 로 고정). ⓪ 이미지에 구운 표준 라이브러리 전부의 빌드 캐시(`/opt/go-cache` · 읽기 전용 루트)를 작업 자리 `/work/tmp/gocache` 에 링크로 펼친다(`cp -rs` · `trim.txt` 는 실행마다 새로 쓴다 — 새 산출물만 작업 자리에 쓰인다). ① 빌드: `go test -count=1 -c -o /dev/null ./...`(컴파일 · 링크 · vet — 테스트 바이너리를 실행하지 않는다 · 빌드 단계에서 제출 코드가 돌지 않는다) — 0 이 아닌 코드로 끝나면 표식 `/work/tmp/build-failed` 를 남기고 테스트로 가지 않는다. ② 테스트: `go test -count=1 -vet=off -json ./...` 의 이벤트를 `/work/tmp/result.json` 에(결과 변환기를 이미지에 넣지 않고 러너가 직접 읽는다). 끝에 테스트 밖(패키지 수준)의 출력 줄(`init` 의 패닉 등)의 끝 40줄을 찍고, 결과 파일이 1MiB 를 넘으면 알림 줄을 찍는다. 환경 변수는 언어 설정이 전부 준다: `GOCACHE=/work/tmp/gocache` · `GOTOOLCHAIN=local` · `GOPROXY=off` · `GOFLAGS=`(빔) · `GOWORK=off` · `GOENV=off` · `GOTELEMETRY=off` · `GOSUMDB=off` · `CGO_ENABLED=0`(실행 때 네트워크 없음 · 표준 라이브러리만 · `go.mod` 는 문제의 것). `-timeout` · `-p` 는 주지 않는다(러너의 벽시계가 먼저 끊는다 · `-p` 의 기본은 CPU 1.0 에서 2). Go 는 테스트 바이너리를 작업 자리에 만들어 실행하므로 작업 볼륨에 `noexec` 가 없다(있으면 `fork/exec … permission denied` — 실측).
 5. (메모리 초과가 아니면) 빌드 실패의 표식(빌드 단계가 있는 언어만)과 결과 파일 하나를 archive API 로 꺼낸다(링크를 따라가지 않는다 · 일반 파일이고 1MiB 이하일 때만 읽는다). 판정의 차례: 시간 초과 → 메모리 초과 → (표식이 있고 결과 파일이 없으면) `build_failed` → `no_result` → 결과의 판정 → (종료 코드를 보는 언어) `tool_failed`.
 6. 판정한 뒤 컨테이너(강제 · 익명 볼륨과 함께)와 볼륨을 지우고 답한다. 만들기를 부른 것은 응답을 잃었어도 정해 둔 이름으로 지운다. 지우기는 요청의 취소와 무관한 맥락에서 3번까지(한 번의 기한 10초 · 사이 1초) 하고, 그래도 안 되면 ERROR 줄과 `/health` 의 `leaked_containers`.
 
@@ -87,7 +90,9 @@ Go 표준 라이브러리만 쓴다(외부 모듈 0). Docker 엔진은 유닉스
 - **JVM 문제의 테스트 클래스는 런처의 기본 이름 무늬(`Test*` · `*Test` · `*Tests`)에 맞게 쓰고, 테스트 메서드는 `private` 이 아니며 값을 돌려주지 않게 쓴다** — 무늬 밖의 클래스 · `private` · 값을 돌려주는 `@Test` 는 런처가 경고만 하고 돌리지 않는다(결과에 없다 — 그런 문제는 baseline 의 이름 목록에서 드러난다). 매개변수 타입의 단순 이름이 같은 겹쳐 쓴 테스트(`same(a.Type)` · `same(b.Type)` → 둘 다 `same(Type)`)는 `duplicate_tests` 이고, 최상위 클래스의 이름에 `$` 가 들면 중첩 클래스처럼 읽힌다(`Weird$Test` → `Weird::Test::…`).
 - **Node 문제의 테스트 파일 이름은 `-` 로 시작하지 않게 쓴다** — Node 가 그 이름을 옵션으로 읽어 정직한 풀이도 실패한다(`bad option` — 그런 문제는 baseline 이 통과하지 못해 드러난다).
 - 테스트별 시간 초과는 따로 보이지 않는다(문제가 스스로 걸면 `failed`). 실행 전체의 시간 초과만 `timeout`.
-- **격리는 언어와 상관없이 하나다**(위 "한 실행의 차례"의 2 · 작업 볼륨의 `noexec` 포함) — 언어 설정은 이미지 · 명령 · 환경 변수만 바꾼다.
+- **Go 도 같다**: 테스트와 풀이가 한 테스트 바이너리에서 도는 한(제출의 `init()` 은 테스트 바이너리가 플래그를 읽기 전에 돈다), 아래 "받아들인 위험"의 Go 의 한계(L1 ~ L6)는 막지 못한다 — 특히 테스트 도구가 읽는 꼴의 줄(표식 바이트를 붙인 `--- PASS`)을 기대 목록 전부에 대해 지어 찍고 `os.Exit(0)` 하거나(L1), 결과 파일의 자리에 지은 파일을 놓고 테스트를 0개로 만들면(L2) judge 에서도 `passed` 다(실측). 막는 것: 도구가 저절로 줍는 파일(위 거절) · 빌드 단계에서의 실행(`go generate` 는 부르지 않는다 · cgo 는 꺼짐 · 플래그 · 환경 변수는 고정) · 테스트 파일 고치기(`/work/src` 의 소유) · 결과 파일을 지어 쓰고 부모를 죽이는 꼴만(종료 137 → `tool_failed` — 부모를 살려 두는 꼴은 L2) · 돌릴 테스트를 고르기만 하는 것(`missing_tests` · `duplicate_tests`).
+- **Go 문제의 테스트는 바깥 테스트 패키지(`package <이름>_test`)로 쓴다** — 안쪽 테스트 패키지면 제출의 패키지 수준 이름이 테스트의 import 이름(`testing` 등)과 겹쳐 정직한 풀이도 `build_failed` 가 될 수 있다. 테스트에서 많이 찍지 않는다(결과 파일 1MiB — 넘으면 정직한 풀이도 `no_result`) · 패키지를 늘리면 시간이 는다(패키지마다 약 0.6초 — 이 PC).
+- **격리는 언어와 상관없이 하나이고, 작업 자리의 `noexec` 하나만 언어 설정의 칸으로 갈린다(Go 만 없다)** — 위 "한 실행의 차례"의 1 · 2. 언어 설정은 그 밖에 이미지 · 명령 · 환경 변수만 바꾼다. `noexec` 를 빼도 새 능력이 크지 않은 까닭: Go 의 테스트 바이너리 자체가 이미 제출 코드가 든 기계어이고 `syscall` 로 커널을 직접 부를 수 있다 — 경계는 `noexec` 가 아니라 컨테이너(네트워크 없음 · 읽기 전용 루트 · 능력 0 · `no-new-privileges` · `nosuid` · 상한)다. 작업 자리에 쓴 실행 파일도 그 안이다(블랙박스 `TestGoIsolation_작업_자리의_실행_파일이…`).
 
 ## 쓸 수 있는 곳 (컨테이너 안 — 실측)
 
@@ -111,10 +116,11 @@ Go 표준 라이브러리만 쓴다(외부 모듈 0). Docker 엔진은 유닉스
 | `RUNNER_SETTINGS_SECRET` | 빔 | `GET /usage` 의 비밀값(비면 늘 401) |
 | `RUNNER_DOCKER_SOCKET` | `/var/run/docker.sock` | 엔진의 소켓 |
 | `RUNNER_CONTAINER_RUNTIME` | 빔(엔진의 기본) | 컨테이너 런타임(gVisor 를 깔면 `runsc`). 엔진이 모르면 `runner_error`. 비면 응답 · 헬스의 `runtime` 은 엔진의 `/info` 에 묻는다(한 번에 2초까지 — 못 읽으면 빈 이름이고 다음에 다시 묻는다. `/info` 가 붙잡혀도 `/health` 는 5초 안에 답한다) |
-| `RUNNER_LANGUAGES` | `python` | 켜는 언어 — 쉼표 목록(`python` · `javascript` · `typescript` · `java` · `kotlin` · 대소문자 그대로 · 조각의 앞뒤 공백은 뗀다). 없거나 비면 `python` 하나. 빈 조각 · 겹침 · 모르는 이름이면 까닭 한 줄을 남기고 뜨지 않는다. 그 밖의 언어의 요청은 422 `bad_language`. 이미지를 서버에 만든 뒤에 그 언어를 켠다 |
+| `RUNNER_LANGUAGES` | `python` | 켜는 언어 — 쉼표 목록(`python` · `javascript` · `typescript` · `java` · `kotlin` · `go` · 대소문자 그대로 · 조각의 앞뒤 공백은 뗀다). 없거나 비면 `python` 하나. 빈 조각 · 겹침 · 모르는 이름이면 까닭 한 줄을 남기고 뜨지 않는다. 그 밖의 언어의 요청은 422 `bad_language`. 이미지를 서버에 만든 뒤에 그 언어를 켠다 |
 | `RUNNER_IMAGE_PYTHON` | `runner-python:1` | Python 의 제출 코드를 돌리는 이미지(`images/python`). 받아 오지 않는다. Python 을 켰는데 값에 공백이 들면 뜨지 않는다 |
 | `RUNNER_IMAGE_NODE` | `runner-node:1` | `javascript` · `typescript` 가 함께 쓰는 이미지(`images/node`). 받아 오지 않는다. 둘 가운데 하나라도 켰는데 값에 공백이 들면 뜨지 않는다(켜지 않았으면 보지 않는다) |
 | `RUNNER_IMAGE_JVM` | `runner-jvm:1` | `java` · `kotlin` 이 함께 쓰는 이미지(`images/jvm`). 받아 오지 않는다. 둘 가운데 하나라도 켰는데 값에 공백이 들면 뜨지 않는다(켜지 않았으면 보지 않는다) |
+| `RUNNER_IMAGE_GO` | `runner-go:1` | `go` 의 이미지(`images/go`). 받아 오지 않는다. 켰는데 값에 공백이 들면 뜨지 않는다(켜지 않았으면 보지 않는다) |
 | `RUNNER_DAILY_LIMIT` | `500` | 하루 실행 수의 상한(`0` 은 끔). 세는 것은 컨테이너까지 간 요청 |
 | `RUNNER_STATE_DIR` | `/var/lib/study-note-runner` | 하루 수의 기록(`usage-YYYY-MM-DD.log` — `start <초>` · `end <초> <status>` 줄)과 잠금 파일 `runner.lock`. 다시 떠도 이어진다. 4KiB 넘는 줄 · 꼴이 틀린 줄은 파일마다 `WARN` 한 줄을 남기고 건너뛰며(그만큼 덜 센다), 어제 파일(최근 한 시간에만 쓴다)을 읽지 못하면 `WARN` 뒤 건너뛴다. 오늘 파일을 읽지 못하면 뜨지 않는다 |
 | `LOG_REDIS_URL` | 빔 | 로그 줄을 함께 넣을 Redis(`redis://host` · `redis://host:port` — 포트가 없으면 6379). 비면 보내지 않고 표준 오류에만 남긴다. 비어 있지 않은데 인증 · `rediss://` · DB 번호(경로) · 쿼리가 들었거나 스킴 · 호스트가 없으면 보내지 않고, 뜰 때 표준 오류에 `WARN LOG_REDIS_URL 을 쓸 수 없어 …` 한 줄(주소의 글자는 싣지 않는다)을 남긴다. 보내기는 기다리지 않는다 — 연결에 0.3초, 쓰기와 응답 읽기를 합쳐 0.3초의 기한이 있고, 실패(연결 · 쓰기 실패 · 시간 초과 · 오류 응답 · XADD 의 정상 응답이 아닌 답)하면 30초 동안 보내지 않으며 오류는 삼킨다(채점의 응답이 늦어지지 않는다) |
@@ -131,6 +137,7 @@ Go 표준 라이브러리만 쓴다(외부 모듈 0). Docker 엔진은 유닉스
 docker build -t runner-python:1 images/python    # 제출 코드의 이미지(먼저)
 docker build -t runner-node:1 images/node        # javascript · typescript 를 켤 때(.env 의 RUNNER_LANGUAGES) — 먼저 만들고 켠다
 docker build -t runner-jvm:1 images/jvm          # java · kotlin 을 켤 때 — 먼저 만들고 켠다(JDK · JUnit · kotlinc 를 받아 온다 — 체크섬 고정)
+docker build -t runner-go:1 images/go            # go 를 켤 때 — 먼저 만들고 켠다(공식 이미지를 받고 표준 라이브러리의 빌드 캐시를 굽는다 — 30초 안팎 · 약 1GB)
 cp .env.example .env                               # 값을 채운다 — BIND_ADDR · DOCKER_SOCKET_GID 포함
 mkdir -p data && sudo chown 10100 data && chmod 700 data   # 상태 폴더 — 러너(uid 10100)가 쓴다
 docker compose up -d --build
@@ -147,7 +154,7 @@ docker compose up -d --build
 
 ```sh
 go vet ./... && go test ./internal/... ./cmd/... -count=1     # 단위(Docker 없이 — 판정의 표 · 경로 · 거절 · 출력의 끝 · tar · 자정을 넘는 last_hour · 상태 폴더의 잠금 · 하루 파일의 깨진 줄 · 내려가는 기한과 stop_grace_period)
-go test ./blackbox/... -count=1 -timeout 40m        # 블랙박스(실제 Docker — 약 7분 + JVM 약 6분 · Node · JVM 의 이미지 runner-node:test · runner-jvm:test 를 처음에 만든다). 목록과 계약은 TESTING.md
+go test ./blackbox/... -count=1 -timeout 40m        # 블랙박스(실제 Docker — 약 7분 + JVM 약 6분 + Go 약 6분 · Node · JVM · Go 의 이미지 runner-node:test · runner-jvm:test · runner-go:test 를 처음에 만든다). 목록과 계약은 TESTING.md
 ```
 
 - PR 검사: `main` 을 향한 PR 을 열거나 새로 push 하거나 PR 의 대상 브랜치를 `main` 으로 바꾸면 `.github/workflows/pr-check.yml` 이 `docker build --target test .` 를 돈다 — 배포 때 ci-cd agent 가 도는 테스트와 같은 명령이다. 모든 PR 에서 돌고(경로 필터 없음), 같은 PR 의 새 push 는 앞선 실행을 취소한다. job 이름 `test` 가 `main` 보호 규칙의 필수 검사 이름이 되므로 바꾸면 규칙도 함께 바꾼다. 검사가 흔들려 빨강이면 그 실행의 "Re-run failed jobs" 로 다시 돌린다.
@@ -164,7 +171,7 @@ go test ./blackbox/... -count=1 -timeout 40m        # 블랙박스(실제 Docker
 - **`ERROR … 지우지 못했다`** 와 `/health` 의 `leaked_containers` > 0: 엔진이 컨테이너 · 볼륨을 지우지 못했다. 1분마다의 정리가 7분 뒤 다시 지운다. 줄지 않으면 `docker ps -a --filter label=runner.owner=study-note-runner` 로 본다.
 - `/health` 가 **503 `degraded`**: `engine_reachable: false`(소켓 · 권한 · 엔진이 내려감 — `own_containers` 는 `null` · 모든 실행이 `runner_error`) 또는 `image_present: false`(켠 언어 가운데 이미지가 없는 것이 있다 — `images` 에서 `false` 인 언어의 실행만 `runner_error` 이고 다른 언어는 돈다). 200 `ok` 는 둘 다 참일 때만이다.
 - `/health` 의 `own_containers`: 지금 엔진에 있는 자기 표지(`runner.owner=study-note-runner`)의 컨테이너 수 — 멈춘 것 · 다시 뜨기 전의 고아 포함. 도는 실행이 없는데(`running: 0`) 0 이 아니면 남은 것이 있다(7분 뒤 정리가 지운다).
-- `incomplete` 의 `build_failed`(제출의 타입 오류 — 문제의 baseline 에서 나오면 문제가 깨진 것) · `tool_failed`(결과는 통과인데 테스트 도구(Node · JUnit 런처)가 실패로 끝났다 — 출력의 끝부분에 까닭).
+- `incomplete` 의 `build_failed`(제출의 타입 오류 — 문제의 baseline 에서 나오면 문제가 깨진 것) · `tool_failed`(결과는 통과인데 테스트 도구(Node · JUnit 런처 · `go test`)가 실패로 끝났다 — 출력의 끝부분에 까닭).
 - `runner_error` 의 `reason`: `image_missing` · `engine_error`(엔진의 글이 `detail` 에) · `state_error`(`RUNNER_STATE_DIR` 을 쓰지 못함).
 - `/usage` 의 결과별 수에서 `timeout` · `memory_exceeded` · `runner_error` 가 느는지. `cancelled` 는 요청이 끊긴 실행이다.
 
@@ -172,11 +179,24 @@ go test ./blackbox/... -count=1 -timeout 40m        # 블랙박스(실제 Docker
 
 러너는 Docker 소켓을 쥔다 — 러너가 뚫리면 호스트가 뚫린다. 지금의 방어: 부르는 쪽 제한(비밀값 · LAN 주소) · 입력의 상한 · 메모리 안전한 언어 · 외부 모듈 0 · 요청의 글이 엔진에 넘기는 값을 고르지 못함. 더 강한 길(따로 뜬 rootless Docker 데몬 · gVisor)은 서버 반영 때 정한다.
 
+**Go 의 받아들인 한계**(테스트 단계 — 테스트와 풀이가 한 테스트 바이너리에서 돈다 · 명세 §26 · §28 의 범위 · 설계 p7-5a 4.2 · TESTING.md "Go"):
+
+| # | 한계 | 통과로 가는가 |
+|---|---|---|
+| L1 | 제출의 `init()` 이 표식 바이트로 기대 목록 전부의 `--- PASS` 를 지어 찍고 `os.Exit(0)` | **간다**(judge `passed` — 블랙박스 C8 이 이 동작을 고정한다) |
+| L2 | 결과 파일을 직접 쓰기 | **간다**(judge `passed` — L1 과 같은 등급). `init()` 이 지은 파일을 결과 파일의 자리로 옮기고(rename — `go` 는 셸이 열어 둔 옛 파일에 쓴다) `os.Args` 에 `-test.run=^$` 를 더해 종료 코드를 0 으로 만들면 늘 `passed`(블랙박스 C28 이 고정 — 이 PC 10번 가운데 10번). 표준 입출력을 끊은 사본을 남겨 `go` 와 고정 명령이 끝난 뒤에 바꿔 놓는 꼴은 러너가 꺼내기 전의 틈과 겨뤄 대부분 `passed`(이 PC 20번 가운데 18번 · 나머지는 `no_tests` — C27 은 판정이 그 둘 가운데 하나인지만 본다). 부모(`go`)를 죽이면 종료 137 → `tool_failed`(C9) |
+| L3 | `init()` 이 `os.Args` 를 바꿔 돌릴 테스트를 고르거나(`-test.run` · `-test.skip`) 겹치게(`-test.count`) 하거나 통과 이벤트를 지움(`-test.v=false`) | 혼자서는 가지 않는다(`missing_tests` · `duplicate_tests`) · L1 과 합치면 간다 |
+| L4 | 테스트 단계의 코드가 펼친 캐시 · 빌드 작업 폴더를 바꿔 뒤 패키지의 빌드 · 실행을 흔듦 | 실측(10번)에서 늘 `no_result`(뒤 패키지들이 `[build failed]`). 통과로 속이는 힘은 L1 과 같다 |
+| L5 | 패키지의 `init()` 이 `os.Exit(0)` → 그 패키지가 테스트 0개로 `pass` | judge 는 `missing_tests` · baseline(모범 답안)에서는 조용히 빠진다 |
+| L6 | `//go:linkname` 으로 `testing` 내부에 닿기 · 어셈블리 · `syscall` | L1 과 같은 힘(linkname 은 실측하지 않음) |
+| L7 | 테스트가 많이 찍어 결과 파일이 1MiB 를 넘음 | 정직한 풀이도 `no_result` — 고정 명령이 알림 줄을 찍는다 |
+| L8 | 작업 자리의 실행 파일(`noexec` 를 뺌) | 가지 않는다 — 격리 안(위 "통과가 보장하는 범위"의 마지막 줄) |
+
 ## 일부러 단순하게 둔 곳
 
 - 하루 수는 실행을 시작할 때 센다(`start` 줄). 러너가 실행 중에 죽으면 그 실행의 `end` 줄이 없다(결과별 수의 합이 `total` 보다 작다).
-- 실패의 글은 `<failure>` · `<error>` 에서만 읽는다 — `<system-out>` 에서 읽는 것(명세 §26)은 아직 없다(그 꼴은 Rust 의 결과에서만 나온다 — Go · Rust 를 붙일 때).
+- 실패의 글은 `<failure>` · `<error>` 에서만 읽는다 — `<system-out>` 에서 읽는 것(명세 §26)은 아직 없다(그 꼴은 Rust 의 결과에서만 나온다 — Rust 를 붙일 때. Go 는 JUnit 이 아니라 `go test -json` 의 출력 이벤트를 메시지로 싣는다).
 - 종료 코드를 읽지 못하면(엔진의 오류 · 아직 돈다는 답 · 끝났다면서 종료 코드를 비운 답 — 0 으로 읽지 않는다) 판정은 종료 코드 -1 로 하고(종료 코드를 보는 언어에서는 `tool_failed`) 표준 오류에 `WARN <추적 ID>:runner:실행 language=… 종료 코드를 모른다 … detail="<까닭>"` 한 줄을 남긴다(까닭은 따옴표로 감싸 줄바꿈을 `\n` 으로 싣는다 — 엔진의 글이 로그 줄을 지어내지 못한다).
 - Kotlin 은 컴파일이 느리다(이 PC · 러너의 상한 그대로: 작은 문제 약 11초 · 파일 6개 · 테스트 50개 약 18초 · 파일 18개 · 테스트 150개 약 23초 — 대부분이 kotlinc. 최대 메모리 약 410~420MiB 로 512MiB 상한에 가깝다 — kotlinc 의 힙 256MiB 가 늘지 않게 둔다). 운영 서버의 시간은 P7-4 에서 다시 잰다(문제의 상한 45초).
 - Node 의 고정 명령은 테스트 파일을 하나씩 돌린다(파일마다 node 를 새로 띄운다 — 파일이 수십 개면 그만큼 길어진다). TypeScript 의 타입 검사는 이미지의 고정 `tsconfig` 하나로 한다(문제의 `tsconfig.json` 은 읽지 않는다).
-- 엔진의 상태를 바꾸는 호출의 자체 기한은 15초다. 엔진이 그보다 오래 붙잡으면 러너는 그 호출을 끊고 곧바로 쥔 이름으로 지우기를 부른다 — 그 뒤에 엔진이 만든 컨테이너와, 그 컨테이너를 만들며 엔진이 다시 만든 볼륨(러너가 마운트 설정에도 표지를 실어 표지가 붙는다 · tmpfs 가 아닌 엔진 기본의 볼륨)은 표지(`runner.owner` · `runner.created`)와 이름(`runner-`)으로 1분마다의 정리가 7분 뒤 지운다.
+- 엔진의 상태를 바꾸는 호출의 자체 기한은 15초다. 엔진이 그보다 오래 붙잡으면 러너는 그 호출을 끊고 곧바로 쥔 이름으로 지우기를 부른다 — 그 뒤에 엔진이 만든 컨테이너와, 그 컨테이너를 만들며 엔진이 다시 만든 볼륨(러너가 마운트 설정에도 표지와 볼륨의 옵션(`DriverConfig`)을 실어 표지가 붙고 같은 옵션의 tmpfs 다)은 표지(`runner.owner` · `runner.created`)와 이름(`runner-`)으로 1분마다의 정리가 7분 뒤 지운다.

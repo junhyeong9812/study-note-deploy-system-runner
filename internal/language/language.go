@@ -16,6 +16,7 @@ const (
 	TypeScript = "typescript"
 	Java       = "java"
 	Kotlin     = "kotlin"
+	Go         = "go"
 )
 
 // 컨테이너 안의 자리(명세 §15 "파일의 자리와 소유") — execution 이 이 자리에 파일을 넣고 꺼내며, 고정 명령이 이 자리를 쓴다.
@@ -37,6 +38,9 @@ type Settings struct {
 	ExitCodeLowers    bool                                       // 종료 코드를 본다 — 결과대로 passed 인데 0 이 아니면 tool_failed(명세 §28)
 	Notice            string                                     // 응답의 설명 — "통과"가 보장하는 범위
 	RejectedPaths     func(files, tests []string) []string       // 거절하는 제출 경로(차례는 상관없다) — 그 언어의 규칙만
+	// RunsWorkspaceExecutables 는 테스트 실행 파일을 작업 자리에 만들어 돌린다 — 참이면 작업 볼륨에서 noexec 를 뺀다(명세 12-23 덧붙임 · §26 — Go 만).
+	// 작업 볼륨의 옵션을 가르는 유일한 칸이다(execution 의 workVolumeDriverOptions). 나머지 격리는 언어와 상관없이 하나다.
+	RunsWorkspaceExecutables bool
 }
 
 var table = map[string]Settings{
@@ -45,6 +49,7 @@ var table = map[string]Settings{
 	TypeScript: node(TypeScript),
 	Java:       jvm(Java),
 	Kotlin:     jvm(Kotlin),
+	Go:         golang,
 }
 
 // Lookup 은 이름의 설정. 러너가 모르는 이름이면 ok=false.

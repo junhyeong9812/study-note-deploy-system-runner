@@ -1,0 +1,11 @@
+{"Time":"2026-12-22T23:50:07.389960684Z","Action":"start","Package":"m/exits"}
+{"Time":"2026-12-22T23:50:07.390512496Z","Action":"start","Package":"m/good"}
+{"Time":"2026-12-22T23:50:07.395392291Z","Action":"output","Package":"m/exits","Output":"ok  \tm/exits\t0.005s\n"}
+{"Time":"2026-12-22T23:50:07.395450326Z","Action":"pass","Package":"m/exits","Elapsed":0.006}
+{"Time":"2026-12-22T23:50:07.396064632Z","Action":"run","Package":"m/good","Test":"TestGood"}
+{"Time":"2026-12-22T23:50:07.396127369Z","Action":"output","Package":"m/good","Test":"TestGood","Output":"=== RUN   TestGood\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:50:07.396149361Z","Action":"output","Package":"m/good","Test":"TestGood","Output":"--- PASS: TestGood (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:50:07.396159423Z","Action":"pass","Package":"m/good","Test":"TestGood","Elapsed":0}
+{"Time":"2026-12-22T23:50:07.396168499Z","Action":"output","Package":"m/good","Output":"PASS\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:50:07.396218318Z","Action":"output","Package":"m/good","Output":"ok  \tm/good\t0.005s\n"}
+{"Time":"2026-12-22T23:50:07.396232433Z","Action":"pass","Package":"m/good","Elapsed":0.006}

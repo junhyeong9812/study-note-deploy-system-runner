@@ -1,0 +1,6 @@
+{"ImportPath":"lru","Action":"build-output","Output":"# lru\n"}
+{"ImportPath":"lru","Action":"build-output","Output":"./broken.go:3:28: cannot use \"not a number\" (untyped string constant) as int value in return statement\n"}
+{"ImportPath":"lru","Action":"build-fail"}
+{"Time":"2026-12-22T23:50:34.106696732Z","Action":"start","Package":"lru"}
+{"Time":"2026-12-22T23:50:34.106963372Z","Action":"output","Package":"lru","Output":"FAIL\tlru [build failed]\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:50:34.106993005Z","Action":"fail","Package":"lru","Elapsed":0,"FailedBuild":"lru"}

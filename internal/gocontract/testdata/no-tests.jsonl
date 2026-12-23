@@ -1,0 +1,5 @@
+{"Time":"2026-12-22T23:49:53.696835583Z","Action":"start","Package":"lru"}
+{"Time":"2026-12-22T23:49:53.701827534Z","Action":"output","Package":"lru","Output":"testing: warning: no tests to run\n"}
+{"Time":"2026-12-22T23:49:53.701961622Z","Action":"output","Package":"lru","Output":"PASS\n","OutputType":"frame"}
+{"Time":"2026-12-22T23:49:53.702578736Z","Action":"output","Package":"lru","Output":"ok  \tlru\t0.005s [no tests to run]\n"}
+{"Time":"2026-12-22T23:49:53.702639467Z","Action":"pass","Package":"lru","Elapsed":0.006}

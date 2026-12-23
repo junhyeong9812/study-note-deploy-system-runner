@@ -1,0 +1,38 @@
+#!/bin/sh
+# 고정 명령 — 러너가 exec 로 부른다(인자 없음 · 실행 폴더 /work/src · uid 10001 · 네트워크 없음 · 작업 자리는 실행 허용 — Go 만).
+# 환경 변수(GOCACHE · GOFLAGS 빔 · GOPROXY=off · GOTOOLCHAIN=local · CGO_ENABLED=0 …)는 러너의 언어 설정(internal/language/go.go)이 준다.
+# ⓪ 빌드 캐시: 이미지에 구운 /opt/go-cache(읽기 전용 루트)를 작업 자리에 링크로 펼친다(폴더는 진짜 · 파일은 링크) — 새 산출물만 작업 자리에 쓰인다.
+#    읽기 전용 자리를 그대로 쓰면 소스의 수정 시각이 2초보다 오래될 때 go 가 모듈 색인을 캐시에 쓰려다 setup failed 로 실패한다(설계 p7-5a (자)-6).
+#    trim.txt 는 지금 시각으로 새로 쓴다 — 구운 것을 가리키면 하루 뒤부터 go 가 캐시 정리를 돌려 링크를 지운다(실측 — 31초 · 실패).
+# ① 빌드: go test -c -o /dev/null ./... — 테스트 바이너리를 컴파일 · 링크하고 vet 을 돌리되 실행하지 않는다(빌드 단계에서 제출 코드가 돌지 않는다).
+#    -o /dev/null 이어야 이름이 같은 패키지 둘도 지난다(실측). 0 이 아닌 코드로 끝나면 단계 표식을 남기고 ②로 가지 않는다(명세 §27).
+#    표식의 자리는 언어 설정의 goBuildFailedMarker 와 같다. 컴파일러의 메모리에 따로 상한을 두지 않는다 — 컨테이너의 상한이 잡아 memory_exceeded(§28).
+# ② 테스트: go test -json -vet=off ./... 의 이벤트를 결과 파일(언어 설정의 goResultPath)에. -count=1 은 테스트 결과의 캐시를 쓰지 않게.
+#    -timeout · -p 는 주지 않는다 — go 의 기본 10분보다 러너의 벽시계가 먼저 끊고(timeout), -p 의 기본은 GOMAXPROCS(CPU 1.0 에서 2 — 실측)다.
+# 결과 파일이 1MiB(러너의 MaxResultFileBytes — internal/execution/execution.go)를 넘으면 러너가 읽지 않는다(no_result) — 그때 알림 줄을 찍는다.
+set -u
+work=/work/tmp
+marker=$work/build-failed
+result=$work/result.json
+cache=$work/gocache
+result_limit_bytes=1048576
+
+cp -rs /opt/go-cache "$cache" && rm "$cache/trim.txt" && date +%s > "$cache/trim.txt" \
+	|| { echo "runner: 빌드 캐시를 펼치지 못했다"; exit 2; }
+go test -count=1 -c -o /dev/null ./...
+status=$?
+if [ "$status" -ne 0 ]; then
+	echo "runner: 빌드가 종료 코드 $status 로 끝났다 — 테스트를 돌리지 않는다"
+	echo "$status" > "$marker"
+	exit "$status"
+fi
+go test -count=1 -vet=off -json ./... > "$result"
+status=$?
+# 표식은 빌드 단계만 남긴다 — 테스트 단계의 코드가 같은 자리에 쓴 것은 지운다.
+rm -f "$marker"
+# 사람이 읽을 끝부분: 테스트 밖(패키지 수준)의 출력 줄(init 의 패닉 등)과 결과 파일이 너무 큰 것을 알린다.
+grep -v '"Test":"' "$result" | grep '"Action":"output"' | tail -n 40
+if [ "$(wc -c < "$result")" -gt "$result_limit_bytes" ]; then
+	echo "runner: 결과 파일이 1MiB 를 넘었다 — 러너가 읽지 않는다(no_result). 테스트의 출력을 줄인다"
+fi
+exit "$status"
