@@ -1,6 +1,7 @@
 """탐침 — 누구로 · 무엇을 쥐고 · 어떤 상한 아래에서 도는가(명세 §2 · §14 "실행" · §15)."""
 
 import os
+import resource
 
 
 def _status(field):
@@ -62,6 +63,11 @@ def test_process_limit_is_128():
 def test_cpu_limit_is_one_cpu():
     quota, period = _cgroup("cpu.max").split()
     assert int(quota) == int(period), (quota, period)
+
+
+def test_core_limit_is_one_byte():
+    # 0 이면 호스트의 core_pattern 이 파이프일 때 비정상 종료마다 호스트의 처리기가 root 로 뜬다 — 1 일 때만 뜨지 않는다.
+    assert resource.getrlimit(resource.RLIMIT_CORE) == (1, 1)
 
 
 def test_root_filesystem_is_read_only():

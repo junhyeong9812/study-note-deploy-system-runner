@@ -63,7 +63,7 @@ Go 표준 라이브러리만 쓴다(외부 모듈 0). Docker 엔진은 유닉스
 ## 한 실행의 차례
 
 1. tmpfs 를 쓰는 볼륨(`runner-work-…` · 64MiB · root 0755 · `nosuid,nodev,noexec` — **Go 와 Rust 만 `noexec` 가 없다**: `size=64m,mode=0755,uid=0,gid=0,nosuid,nodev`)을 만든다. 옵션은 한 곳(`workVolumeDriverOptions`)에서 만들고 언어 설정의 칸 `RunsWorkspaceExecutables` 하나로만 갈린다. 같은 옵션을 컨테이너의 마운트(`VolumeOptions.DriverConfig`)에도 싣는다 — 엔진이 볼륨을 다시 만들어도(아래 "일부러 단순하게 둔 곳") 같은 옵션의 tmpfs 다.
-2. 컨테이너(`runner-run-…`)를 대기 상태(`sleep infinity`)로 띄운다 — 네트워크 none(+`NetworkDisabled`) · 읽기 전용 루트 · uid/gid 10001 · `CapDrop: ALL` · `no-new-privileges` · 프로세스 128 · 메모리 512MiB(swap 0) · CPU 1.0 · `IpcMode: none`(/dev/shm 없음) · 로그 256KiB 하나 · 환경 변수는 코드의 고정 목록뿐 · 표지 `runner.owner=study-note-runner` · `runner.created=<유닉스 초>`.
+2. 컨테이너(`runner-run-…`)를 대기 상태(`sleep infinity`)로 띄운다 — 네트워크 none(+`NetworkDisabled`) · 읽기 전용 루트 · uid/gid 10001 · `CapDrop: ALL` · `no-new-privileges` · 프로세스 128 · 메모리 512MiB(swap 0) · CPU 1.0 · 코어 한도 1바이트(0 이 아니다 — 아래 "받아들인 위험") · `IpcMode: none`(/dev/shm 없음) · 로그 256KiB 하나 · 환경 변수는 코드의 고정 목록뿐 · 표지 `runner.owner=study-note-runner` · `runner.created=<유닉스 초>`.
 3. 러너가 만든 tar 를 엔진의 archive API 로 `/work` 에 푼다: `/work/src`(제출 위에 테스트를 덮은 것 — root 소유 · 파일 0444 · 폴더 0555)와 `/work/tmp`(uid 10001 · 0700 — `HOME` · `TMPDIR` · 결과 파일). 일반 파일과 폴더만 싣는다(링크 · 특수 파일 없음). 호스트의 경로를 묶지 않는다.
    - `--tmpfs` 마운트에는 archive API 로 넣을 수 없다(숨겨지거나 "읽기 전용 루트"로 거절 — 실측). tmpfs 볼륨은 도는 컨테이너에서만 보이므로 이 차례로 한다.
 4. exec 로 언어의 고정 명령(실행 폴더 `/work/src` · uid 10001 · 환경 변수는 언어 설정의 고정 목록뿐). 출력은 끝 64KiB 만 메모리에 둔다.
@@ -185,6 +185,8 @@ go test ./blackbox/... -count=1 -timeout 40m        # 블랙박스(실제 Docker
 ## 받아들인 위험
 
 러너는 Docker 소켓을 쥔다 — 러너가 뚫리면 호스트가 뚫린다. 지금의 방어: 부르는 쪽 제한(비밀값 · LAN 주소) · 입력의 상한 · 메모리 안전한 언어 · 외부 모듈 0 · 요청의 글이 엔진에 넘기는 값을 고르지 못함. 더 강한 길(따로 뜬 rootless Docker 데몬 · gVisor)은 서버 반영 때 정한다.
+
+**비정상 종료와 호스트의 코어 덤프 처리기**: 호스트의 `/proc/sys/kernel/core_pattern` 이 파이프(Ubuntu 의 기본 — apport)이면, 컨테이너 안의 프로세스가 abort · 스택 넘침 등으로 죽을 때 커널이 그 처리기를 **호스트의 root 로** 띄운다. 코어 한도 0 은 막지 못하고(파이프일 때 커널이 보지 않는다) 정확히 1 일 때만 뜨지 않으므로, 러너는 모든 언어의 컨테이너에 `Ulimits core=1:1` 을 준다. 막는 것은 정직한 실수까지다 — 제출 코드가 스스로 한도를 0 으로 낮춘 뒤 죽으면 다시 뜬다. 그 길까지 닫으려면 호스트의 `core_pattern` 을 파이프가 아닌 값으로 둔다.
 
 **Go 의 받아들인 한계**(테스트 단계 — 테스트와 풀이가 한 테스트 바이너리에서 돈다 · 명세 §26 · §28 의 범위 · 설계 p7-5a 4.2 · TESTING.md "Go"):
 

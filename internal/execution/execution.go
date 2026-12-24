@@ -39,6 +39,7 @@ const (
 	memoryLimitBytes      = 512 << 20        // swap 을 같게 둬 swap 0
 	processLimit          = 128
 	cpuNanoUnits          = 1_000_000_000                                 // CPU 1.0
+	coreLimitBytes        = 1                                             // 0 이 아니라 1 — containerConfiguration 의 Ulimits 주석
 	workVolumeBaseOptions = "size=64m,mode=0755,uid=0,gid=0,nosuid,nodev" // noexec 는 workVolumeDriverOptions 가 언어 설정의 칸으로 붙인다
 	containerLogMaxSize   = "256k"
 	MaxResultFileBytes    = 1 << 20
@@ -262,8 +263,12 @@ func (executor *Executor) containerConfiguration(volumeName string, volumeOption
 		"MemorySwap":     memoryLimitBytes,
 		"NanoCpus":       cpuNanoUnits,
 		"IpcMode":        "none", // /dev/shm 을 두지 않는다
-		"Privileged":     false,
-		"LogConfig":      map[string]any{"Type": "json-file", "Config": map[string]string{"max-size": containerLogMaxSize, "max-file": "1"}},
+		// 비정상 종료(abort · 스택 넘침)가 호스트의 코어 덤프 처리기를 부르지 않게 한다. 호스트의 core_pattern 이 파이프(Ubuntu 의 apport)이면
+		// 커널은 한도 0 을 보지 않고 처리기를 호스트의 root 로 띄운다 — 한도가 정확히 1 일 때만 띄우지 않는다(커널 fs/coredump.c 의 재귀 막기 · 실측).
+		// 그래서 고정 명령에서도 ulimit -c 0 을 부르지 않는다. 제출 코드가 스스로 한도를 0 으로 낮추면 다시 불린다(README "받아들인 위험").
+		"Ulimits":    []map[string]any{{"Name": "core", "Soft": coreLimitBytes, "Hard": coreLimitBytes}},
+		"Privileged": false,
+		"LogConfig":  map[string]any{"Type": "json-file", "Config": map[string]string{"max-size": containerLogMaxSize, "max-file": "1"}},
 		"Mounts": []map[string]any{{
 			"Type": "volume", "Source": volumeName, "Target": workDirectory,
 			// 표지와 볼륨의 옵션을 마운트에도 싣는다 — 러너가 끊고 볼륨을 지운 뒤에 엔진이 컨테이너를 만들면 엔진이 이 이름의 볼륨을 다시 만드는데,

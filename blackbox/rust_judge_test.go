@@ -167,7 +167,7 @@ func TestRustIsolation_작업_자리의_실행_말고는_다른_언어와_같다
 		}
 		t.Fatalf("격리 탐침이 통과하지 않았다: %s", got)
 	}
-	for _, name := range []string{"runs_from_the_workspace", "has_no_privileges", "cannot_reach_outside", "cannot_write_elsewhere", "mount_is_nosuid_and_nodev", "environment_is_fixed"} {
+	for _, name := range []string{"runs_from_the_workspace", "has_no_privileges", "core_limit_is_one_byte", "cannot_reach_outside", "cannot_write_elsewhere", "mount_is_nosuid_and_nodev", "environment_is_fixed"} {
 		if got.outcome("isolation::"+name) != "passed" {
 			t.Errorf("탐침 %s 가 결과에 없다: %v", name, got.names())
 		}

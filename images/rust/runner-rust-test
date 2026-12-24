@@ -7,7 +7,6 @@
 # ② 테스트: cargo 가 테스트 바이너리마다 runner-rust-each 를 부르고, 그것이 테스트마다 결과 파일(언어 설정의 rustResultPath)에 한 줄을 적는다.
 # --test '*' 는 tests/ 의 통합 테스트만 고른다 — 학습자가 src/ 에 쓴 단위 테스트와 문서 테스트는 돌지 않는다.
 set -u
-ulimit -c 0
 work=/work/tmp
 marker=$work/build-failed
 result=$work/result.jsonl

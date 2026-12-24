@@ -18,6 +18,14 @@ fn has_no_privileges() {
     }
 }
 
+// 고정 명령이나 cargo 가 한도를 0 으로 낮추면 비정상 종료마다 호스트의 코어 덤프 처리기가 뜬다(core_pattern 이 파이프일 때).
+#[test]
+fn core_limit_is_one_byte() {
+    let limits = fs::read_to_string("/proc/self/limits").unwrap();
+    let core = limits.lines().find(|line| line.starts_with("Max core file size")).expect("코어 한도의 줄");
+    assert_eq!(core.split_whitespace().skip(4).collect::<Vec<_>>(), ["1", "1", "bytes"], "{core}");
+}
+
 #[test]
 fn cannot_reach_outside() {
     for address in ["1.1.1.1:53", "172.17.0.1:80"] {
