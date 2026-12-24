@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // 설계 p7-5c-rust-design.md 2.3 의 P1 ~ P9 — 러너가 읽는 규칙마다 하나씩.
@@ -32,6 +33,8 @@ func TestParseRustTests_종료_코드와_완료_줄마다의_결과(t *testing.T
 	}{
 		{"종료 0 · 완료 줄", 0, passedOutput, OutcomePassed, ""},
 		{"종료 0 · 앞에 직접 찍은 글", 0, "직접 찍은 글" + passedOutput, OutcomePassed, ""},
+		{"종료 0 · 완료 줄이 출력의 맨 앞", 0, "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured\n", OutcomePassed, ""},
+		{"종료 0 · 건너뜀의 줄이 출력의 맨 앞", 0, "test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured\n", OutcomeSkipped, "1 ignored"},
 		{"종료 0 · 건너뜀", 0, "test works ... ignored\n\ntest result: ok. 0 passed; 0 failed; 1 ignored; 0 measured\n", OutcomeSkipped, "ignored"},
 		{"종료 0 · 완료 줄 없음 — exit(0)", 0, "\nrunning 1 test\ntest works ... ", OutcomeError, "끝나기 전에"},
 		{"종료 0 · 줄의 가운데에 든 완료 글", 0, "x test result: ok. 1 passed; 0 failed; 0 ignored;\n", OutcomeError, "끝나기 전에"},
@@ -59,10 +62,32 @@ func TestParseRustTests_종료_코드와_완료_줄마다의_결과(t *testing.T
 
 // 깨지면 빨강: 메시지를 출력 전체로 실으면(머리 앞의 글이 섞인다) · 머리를 이름과 견주지 않으면.
 func TestParseRustTests_실패의_메시지는_붙잡힌_출력부터다(t *testing.T) {
-	output := "running 1 test\ntest 순서::최근 ... FAILED\n\nfailures:\n\n---- 순서::최근 stdout ----\n1 이 버려졌다\n"
-	results, err := ParseRustTests([]byte(rustFile("cache", rustLine("cache", "순서::최근", 101, output))))
-	if err != nil || results[0].Name != "cache::순서::최근" || results[0].Message != "1 이 버려졌다\n" {
-		t.Fatalf("results = %+v, err = %v", results, err)
+	header := "---- 순서::최근 stdout ----\n"
+	for label, before := range map[string]string{"앞에 다른 글": "running 1 test\ntest 순서::최근 ... FAILED\n\nfailures:\n\n", "머리가 출력의 맨 앞(끝만 남은 긴 출력)": ""} {
+		results, err := ParseRustTests([]byte(rustFile("cache", rustLine("cache", "순서::최근", 101, before+header+"1 이 버려졌다\n"))))
+		if err != nil || results[0].Name != "cache::순서::최근" || results[0].Message != "1 이 버려졌다\n" {
+			t.Errorf("%s: results = %+v, err = %v", label, results, err)
+		}
+	}
+}
+
+// 비정상 종료의 까닭은 출력의 끝에 있다. 스크립트가 남기는 4KiB 에 러너의 한 줄을 붙여도 상한 안이고, 끝은 남고 앞이 잘린다(글자를 가르지 않는다).
+// 깨지면 빨강: 러너의 줄을 붙인 뒤 뒤쪽을 자르면 · 붙인 길이를 빼지 않으면(상한을 넘는다) · 글자의 가운데를 자르면.
+func TestParseRustTests_긴_출력은_앞을_자르고_까닭이_적힌_끝을_남긴다(t *testing.T) {
+	const cause = "\nthread 'works' has overflowed its stack\n"
+	for padding := 0; padding < 3; padding++ { // 자르는 자리가 세 바이트 글자의 어디에 놓이든
+		output := strings.Repeat("x", padding) + strings.Repeat("가", (MaxMessageBytes-padding-len(cause))/3) + cause
+		results, err := ParseRustTests([]byte(rustFile("cache", rustLine("cache", "works", 134, output))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		message := results[0].Message
+		if !strings.HasPrefix(message, "runner: ") || !strings.Contains(message, "134") || !strings.HasSuffix(message, cause) {
+			t.Errorf("앞이나 끝이 잘렸다: %.120q … %q", message, message[len(message)-60:])
+		}
+		if len(message) > MaxMessageBytes || len(message) < MaxMessageBytes-2 || !utf8.ValidString(message) || strings.ContainsRune(message, utf8.RuneError) {
+			t.Errorf("길이 %d · 온전한 글자 %v, want %d 이하(글자 하나 안쪽) · 온전한 UTF-8", len(message), utf8.ValidString(message), MaxMessageBytes)
+		}
 	}
 }
 
@@ -70,15 +95,16 @@ func TestParseRustTests_실패의_메시지는_붙잡힌_출력부터다(t *test
 func TestParseRustTests_읽지_못한_결과는_전체를_버린다(t *testing.T) {
 	works := rustLine("cache", "works", 0, passedOutput)
 	for label, document := range map[string]string{
-		"빈 파일":                 "",
-		"JSON 이 아닌 줄":          rustFile("cache", works+"끼어든 글\n"),
-		"잘린 줄":                 rustFile("cache", works)[:60],
-		"모르는 kind":             rustFile("cache", works+`{"kind":"pass","target":"cache","name":"x"}`+"\n"),
-		"빈 target":             rustFile("cache", works+strings.Replace(works, `"target":"cache"`, `"target":""`, 1)),
-		"빈 name":               rustFile("cache", rustLine("cache", "", 0, passedOutput)),
-		"exit_code 가 없음":       rustFile("cache", strings.Replace(works, `"exit_code":0,`, "", 1)),
-		"output 이 base64 가 아님": rustFile("cache", `{"kind":"test","target":"cache","name":"works","exit_code":0,"output":"%%"}`+"\n"),
-		"end 가 없는 바이너리":        rustFile("cache", works) + `{"kind":"start","target":"speed"}` + "\n",
+		"빈 파일":                    "",
+		"JSON 이 아닌 줄":             rustFile("cache", works+"끼어든 글\n"),
+		"잘린 줄":                    rustFile("cache", works)[:60],
+		"모르는 kind":                rustFile("cache", works+`{"kind":"pass","target":"cache","name":"x"}`+"\n"),
+		"빈 target 의 start · end":  rustFile("", "") + rustFile("cache", works),
+		"빈 target":                rustFile("cache", works+strings.Replace(works, `"target":"cache"`, `"target":""`, 1)),
+		"빈 name":                  rustFile("cache", rustLine("cache", "", 0, passedOutput)),
+		"exit_code 가 없음":          rustFile("cache", strings.Replace(works, `"exit_code":0,`, "", 1)),
+		"output 이 base64 가 아님":    rustFile("cache", `{"kind":"test","target":"cache","name":"works","exit_code":0,"output":"%%"}`+"\n"),
+		"end 가 없는 바이너리":           rustFile("cache", works) + `{"kind":"start","target":"speed"}` + "\n",
 		"start 가 없는 바이너리의 test 줄": rustFile("speed", works),
 	} {
 		t.Run(label, func(t *testing.T) {

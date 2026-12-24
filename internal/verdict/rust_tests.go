@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 // rustRecord 는 이미지의 스크립트(images/rust/runner-rust-each)가 적는 결과 파일의 한 줄.
@@ -77,7 +78,7 @@ func rustResult(record rustRecord, output string) TestResult {
 	if record.Milliseconds > 0 {
 		result.DurationSeconds = float64(record.Milliseconds) / 1000
 	}
-	exitCode, message := *record.ExitCode, rustFailureText(output, record.Name)
+	exitCode, note := *record.ExitCode, "" // note 는 러너가 출력 앞에 붙이는 한 줄
 	switch {
 	case exitCode == 0 && hasLineStartingWith(output, rustPassedLine): // P4
 		result.Outcome = OutcomePassed
@@ -86,15 +87,28 @@ func rustResult(record rustRecord, output string) TestResult {
 		result.Outcome = OutcomeSkipped
 	case exitCode == 0: // P6
 		result.Outcome = OutcomeError
-		message = "runner: 테스트가 끝나기 전에 프로세스가 끝났다(종료 코드 0 인데 완료 줄이 없다 — exit(0) 등)\n" + message
+		note = "runner: 테스트가 끝나기 전에 프로세스가 끝났다(종료 코드 0 인데 완료 줄이 없다 — exit(0) 등)\n"
 	case exitCode == rustFailedExitCode: // P3
 		result.Outcome = OutcomeFailed
 	default: // P7
 		result.Outcome = OutcomeError
-		message = fmt.Sprintf("runner: 테스트의 프로세스가 종료 코드 %d 로 끝났다%s\n", exitCode, rustExitCodeHints[exitCode]) + message
+		note = fmt.Sprintf("runner: 테스트의 프로세스가 종료 코드 %d 로 끝났다%s\n", exitCode, rustExitCodeHints[exitCode])
 	}
-	result.Message = TruncateUTF8(message, MaxMessageBytes)
+	result.Message = note + endOfUTF8(rustFailureText(output, record.Name), MaxMessageBytes-len(note))
 	return result
+}
+
+// endOfUTF8 은 뒤에서 limit 바이트까지, 글자를 가르지 않게 남긴다 — 비정상 종료의 까닭(has overflowed its stack 등)은 출력의 끝에 있다.
+func endOfUTF8(text string, limit int) string {
+	text = toValidUTF8(text)
+	if len(text) <= limit {
+		return text
+	}
+	start := len(text) - limit
+	for start < len(text) && !utf8.RuneStart(text[start]) {
+		start++
+	}
+	return text[start:]
 }
 
 var rustExitCodeHints = map[int]string{
