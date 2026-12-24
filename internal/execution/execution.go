@@ -5,7 +5,7 @@
 // tmpfs 마운트(--tmpfs)에는 archive API 로 넣을 수 없어서(실측 — TESTING.md) tmpfs 를 쓰는 볼륨을 쓴다.
 // 컨테이너의 설정은 이 파일의 상수 · 언어 설정(internal/language) · 러너의 설정(언어마다의 이미지)에서 온다 —
 // 요청의 글은 language 로 그 덩어리를 고를 뿐 이미지 · 명령 · 마운트 · 런타임 · 상한을 고르지 못한다. 격리는 언어와 상관없이 하나이고,
-// 작업 자리의 noexec 하나만 언어 설정의 칸(RunsWorkspaceExecutables — Go)으로 갈린다(workVolumeDriverOptions).
+// 작업 자리의 noexec 하나만 언어 설정의 칸(RunsWorkspaceExecutables — Go · Rust)으로 갈린다(workVolumeDriverOptions).
 package execution
 
 import (
@@ -240,7 +240,7 @@ func runDeadline(startedAt time.Time, timeLimitSeconds int) time.Time {
 }
 
 // workVolumeDriverOptions 는 작업 볼륨(tmpfs)의 옵션 — 옵션을 만드는 유일한 곳이다. 볼륨 만들기(DriverOpts)와 컨테이너의 마운트(DriverConfig)가
-// 이 값 하나를 함께 쓴다. noexec 는 언어 설정의 칸 하나로만 갈린다 — 테스트 실행 파일을 작업 자리에서 돌리는 언어(Go)만 뺀다(명세 12-23 덧붙임).
+// 이 값 하나를 함께 쓴다. noexec 는 언어 설정의 칸 하나로만 갈린다 — 테스트 실행 파일을 작업 자리에서 돌리는 언어(Go · Rust)만 뺀다(명세 12-23 덧붙임).
 func workVolumeDriverOptions(runsWorkspaceExecutables bool) map[string]string {
 	options := workVolumeBaseOptions
 	if !runsWorkspaceExecutables {

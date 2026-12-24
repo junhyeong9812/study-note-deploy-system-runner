@@ -54,17 +54,17 @@ func TestLookup_Go_언어_설정의_값(t *testing.T) {
 	}
 }
 
-// I1: 작업 볼륨의 noexec 를 가르는 칸은 Go 에서만 참이다.
-// 깨지면 빨강: 다른 언어의 칸을 참으로 하면 · Go 의 칸을 거짓으로 하면.
-func TestLookup_작업_자리의_실행_파일을_돌리는_언어는_Go_하나다(t *testing.T) {
-	want := []string{"go", "java", "javascript", "kotlin", "python", "typescript"}
+// I1: 작업 볼륨의 noexec 를 가르는 칸은 Go 와 Rust(P7-5b)에서만 참이다.
+// 깨지면 빨강: 다른 언어의 칸을 참으로 하면 · Go · Rust 의 칸을 거짓으로 하면.
+func TestLookup_작업_자리의_실행_파일을_돌리는_언어는_Go와_Rust뿐이다(t *testing.T) {
+	want := []string{"go", "java", "javascript", "kotlin", "python", "rust", "typescript"}
 	if got := language.Names(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("Names() = %v, want %v", got, want)
 	}
 	for _, name := range want {
 		settings, _ := language.Lookup(name)
-		if settings.RunsWorkspaceExecutables != (name == "go") {
-			t.Errorf("%s: RunsWorkspaceExecutables = %v, want %v", name, settings.RunsWorkspaceExecutables, name == "go")
+		if want := name == "go" || name == "rust"; settings.RunsWorkspaceExecutables != want {
+			t.Errorf("%s: RunsWorkspaceExecutables = %v, want %v", name, settings.RunsWorkspaceExecutables, want)
 		}
 	}
 }
