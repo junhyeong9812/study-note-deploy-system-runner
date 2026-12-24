@@ -22,7 +22,7 @@ import (
 
 // 설계 p7-5a-go-design.md(2판) I1 · I2 · I3 · Q1 · 5.1 의 "가짜 엔진의 단위": 작업 볼륨의 옵션은 한 곳에서 만들고, 볼륨 만들기(DriverOpts)와
 // 컨테이너의 마운트(VolumeOptions.DriverConfig — Name "local")가 같은 값을 쓴다 — 엔진이 볼륨을 다시 만들어도 같은 옵션이다.
-// noexec 는 언어 설정의 칸(RunsWorkspaceExecutables) 하나로만 갈린다 — Go 만 없다. 다섯 언어의 옵션은 글자까지 지금 그대로다.
+// noexec 는 언어 설정의 칸(RunsWorkspaceExecutables) 하나로만 갈린다 — Go 와 Rust(P7-5b)만 없다. 다섯 언어의 옵션은 글자까지 지금 그대로다.
 // 이 파일은 지금 있는 이름만 쓴다(구현 전에도 컴파일된다 — 구현 전에는 go 가 Names() 에 없고 DriverConfig 가 없어 빨강).
 //
 // Run 을 거쳐 본다 — 옵션을 만드는 함수만 보는 단위로는 "Run 이 칸을 넘기지 않음"과 "마운트에 싣지 않음"을 잡지 못한다(설계 5.1).
@@ -97,7 +97,7 @@ func runOnRecordingEngine(t *testing.T, languageName string) (volumeBody, contai
 	fake, socket := startRecordingEngine(t)
 	client := engine.New(socket)
 	images := map[string]string{}
-	for _, name := range []string{"python", "javascript", "typescript", "java", "kotlin", "go"} {
+	for _, name := range []string{"python", "javascript", "typescript", "java", "kotlin", "go", "rust"} {
 		images[name] = "runner-" + name + ":fake"
 	}
 	executor := &Executor{
@@ -143,7 +143,7 @@ func mountVolumeOptions(t *testing.T, containerBody map[string]any) map[string]a
 	return volumeOptions
 }
 
-// 깨지면 빨강: ③ workVolumeDriverOptions 가 Go 에도 noexec 를 붙이거나 Run 이 칸을 넘기지 않으면(늘 거짓) go 의 o · 다섯 언어 하나에서
+// 깨지면 빨강: ③ workVolumeDriverOptions 가 Go · Rust 에도 noexec 를 붙이거나 Run 이 칸을 넘기지 않으면(늘 거짓) go · rust 의 o · 다섯 언어 하나에서
 // noexec 를 빼면 그 언어의 o · ② 마운트에 DriverConfig 를 싣지 않거나 볼륨과 다른 값을 실으면 DriverConfig · ④ NoCopy · Labels 를 바꾸면.
 func TestRun_작업_볼륨의_옵션은_언어_설정의_칸으로만_갈리고_볼륨과_마운트가_같은_값을_쓴다(t *testing.T) {
 	want := map[string]string{
@@ -153,12 +153,13 @@ func TestRun_작업_볼륨의_옵션은_언어_설정의_칸으로만_갈리고_
 		"java":       optionsWithNoexec,
 		"kotlin":     optionsWithNoexec,
 		"go":         optionsWithoutNoexec,
+		"rust":       optionsWithoutNoexec,
 	}
-	// 여섯 언어 = 러너가 아는 언어 전부(I1 — 새 언어가 생기면 이 표에 그 옵션을 적어야 한다).
-	if names, wantNames := language.Names(), []string{"go", "java", "javascript", "kotlin", "python", "typescript"}; !reflect.DeepEqual(names, wantNames) {
+	// 일곱 언어 = 러너가 아는 언어 전부(I1 — 새 언어가 생기면 이 표에 그 옵션을 적어야 한다).
+	if names, wantNames := language.Names(), []string{"go", "java", "javascript", "kotlin", "python", "rust", "typescript"}; !reflect.DeepEqual(names, wantNames) {
 		t.Errorf("language.Names() = %v, want %v", names, wantNames)
 	}
-	for _, languageName := range []string{"python", "javascript", "typescript", "java", "kotlin", "go"} {
+	for _, languageName := range []string{"python", "javascript", "typescript", "java", "kotlin", "go", "rust"} {
 		t.Run(languageName, func(t *testing.T) {
 			volumeBody, containerBody := runOnRecordingEngine(t, languageName)
 			wantOptions := map[string]any{"type": "tmpfs", "device": "tmpfs", "o": want[languageName]}

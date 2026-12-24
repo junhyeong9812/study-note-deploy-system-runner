@@ -1,4 +1,4 @@
-// Package verdict 는 결과 파일(JUnit XML · Go 의 go test -json)을 읽어 판정한다(명세 §14 "판정" · §15 "판정의 대조" · §27 · §28 "끝의 차례").
+// Package verdict 는 결과 파일(JUnit XML · Go 의 go test -json · Rust 의 테스트마다 한 줄)을 읽어 판정한다(명세 §14 "판정" · §15 "판정의 대조" · §27 · §28 "끝의 차례").
 // 통과는 결과 파일의 테스트 이름과 결과로만 정한다 — 종료 코드는 그 언어 설정이 볼 때 passed 를 낮추는 데에만 쓴다(Conclude).
 package verdict
 
@@ -45,7 +45,7 @@ type TestResult struct {
 	DurationSeconds float64 `json:"duration_seconds"`
 }
 
-// ErrUnreadable 은 결과 파일을 그 언어의 꼴(JUnit XML · go test -json)로 읽지 못한 것(깨짐 · 잘림).
+// ErrUnreadable 은 결과 파일을 그 언어의 꼴(JUnit XML · go test -json · Rust 의 테스트마다 한 줄)로 읽지 못한 것(깨짐 · 잘림).
 var ErrUnreadable = errors.New("결과 파일을 읽지 못했다")
 
 type junitText struct {

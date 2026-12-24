@@ -23,6 +23,7 @@ type Configuration struct {
 	ImageNode        string   // RUNNER_IMAGE_NODE — javascript · typescript 가 함께 쓴다
 	ImageJVM         string   // RUNNER_IMAGE_JVM — java · kotlin 이 함께 쓴다
 	ImageGo          string   // RUNNER_IMAGE_GO
+	ImageRust        string   // RUNNER_IMAGE_RUST
 	DailyLimit       int      // RUNNER_DAILY_LIMIT — 0 은 끔
 	StateDirectory   string   // RUNNER_STATE_DIR — 하루 수의 기록
 }
@@ -34,6 +35,7 @@ const (
 	DefaultImageNode      = "runner-node:1"
 	DefaultImageJVM       = "runner-jvm:1"
 	DefaultImageGo        = "runner-go:1"
+	DefaultImageRust      = "runner-rust:1"
 	DefaultDailyLimit     = 500
 	DefaultStateDirectory = "/var/lib/study-note-runner"
 )
@@ -50,6 +52,7 @@ func Load(lookup func(string) string) (Configuration, error) {
 		ImageNode:        orDefault(lookup("RUNNER_IMAGE_NODE"), DefaultImageNode),
 		ImageJVM:         orDefault(lookup("RUNNER_IMAGE_JVM"), DefaultImageJVM),
 		ImageGo:          orDefault(lookup("RUNNER_IMAGE_GO"), DefaultImageGo),
+		ImageRust:        orDefault(lookup("RUNNER_IMAGE_RUST"), DefaultImageRust),
 		DailyLimit:       DefaultDailyLimit,
 		StateDirectory:   orDefault(lookup("RUNNER_STATE_DIR"), DefaultStateDirectory),
 	}
@@ -112,6 +115,7 @@ func (loaded Configuration) imageValues() map[string]string {
 	return map[string]string{
 		"RUNNER_IMAGE_PYTHON": loaded.ImagePython, "RUNNER_IMAGE_NODE": loaded.ImageNode,
 		"RUNNER_IMAGE_JVM": loaded.ImageJVM, "RUNNER_IMAGE_GO": loaded.ImageGo,
+		"RUNNER_IMAGE_RUST": loaded.ImageRust,
 	}
 }
 

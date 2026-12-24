@@ -5,7 +5,7 @@
 // tmpfs 마운트(--tmpfs)에는 archive API 로 넣을 수 없어서(실측 — TESTING.md) tmpfs 를 쓰는 볼륨을 쓴다.
 // 컨테이너의 설정은 이 파일의 상수 · 언어 설정(internal/language) · 러너의 설정(언어마다의 이미지)에서 온다 —
 // 요청의 글은 language 로 그 덩어리를 고를 뿐 이미지 · 명령 · 마운트 · 런타임 · 상한을 고르지 못한다. 격리는 언어와 상관없이 하나이고,
-// 작업 자리의 noexec 하나만 언어 설정의 칸(RunsWorkspaceExecutables — Go)으로 갈린다(workVolumeDriverOptions).
+// 작업 자리의 noexec 하나만 언어 설정의 칸(RunsWorkspaceExecutables — Go · Rust)으로 갈린다(workVolumeDriverOptions).
 package execution
 
 import (
@@ -39,6 +39,7 @@ const (
 	memoryLimitBytes      = 512 << 20        // swap 을 같게 둬 swap 0
 	processLimit          = 128
 	cpuNanoUnits          = 1_000_000_000                                 // CPU 1.0
+	coreLimitBytes        = 1                                             // 0 이 아니라 1 — containerConfiguration 의 Ulimits 주석
 	workVolumeBaseOptions = "size=64m,mode=0755,uid=0,gid=0,nosuid,nodev" // noexec 는 workVolumeDriverOptions 가 언어 설정의 칸으로 붙인다
 	containerLogMaxSize   = "256k"
 	MaxResultFileBytes    = 1 << 20
@@ -240,7 +241,7 @@ func runDeadline(startedAt time.Time, timeLimitSeconds int) time.Time {
 }
 
 // workVolumeDriverOptions 는 작업 볼륨(tmpfs)의 옵션 — 옵션을 만드는 유일한 곳이다. 볼륨 만들기(DriverOpts)와 컨테이너의 마운트(DriverConfig)가
-// 이 값 하나를 함께 쓴다. noexec 는 언어 설정의 칸 하나로만 갈린다 — 테스트 실행 파일을 작업 자리에서 돌리는 언어(Go)만 뺀다(명세 12-23 덧붙임).
+// 이 값 하나를 함께 쓴다. noexec 는 언어 설정의 칸 하나로만 갈린다 — 테스트 실행 파일을 작업 자리에서 돌리는 언어(Go · Rust)만 뺀다(명세 12-23 덧붙임).
 func workVolumeDriverOptions(runsWorkspaceExecutables bool) map[string]string {
 	options := workVolumeBaseOptions
 	if !runsWorkspaceExecutables {
@@ -262,8 +263,12 @@ func (executor *Executor) containerConfiguration(volumeName string, volumeOption
 		"MemorySwap":     memoryLimitBytes,
 		"NanoCpus":       cpuNanoUnits,
 		"IpcMode":        "none", // /dev/shm 을 두지 않는다
-		"Privileged":     false,
-		"LogConfig":      map[string]any{"Type": "json-file", "Config": map[string]string{"max-size": containerLogMaxSize, "max-file": "1"}},
+		// 비정상 종료(abort · 스택 넘침)가 호스트의 코어 덤프 처리기를 부르지 않게 한다. 호스트의 core_pattern 이 파이프(Ubuntu 의 apport)이면
+		// 커널은 한도 0 을 보지 않고 처리기를 호스트의 root 로 띄운다 — 한도가 정확히 1 일 때만 띄우지 않는다(커널 fs/coredump.c 의 재귀 막기 · 실측).
+		// 그래서 고정 명령에서도 ulimit -c 0 을 부르지 않는다. 제출 코드가 스스로 한도를 0 으로 낮추면 다시 불린다(README "받아들인 위험").
+		"Ulimits":    []map[string]any{{"Name": "core", "Soft": coreLimitBytes, "Hard": coreLimitBytes}},
+		"Privileged": false,
+		"LogConfig":  map[string]any{"Type": "json-file", "Config": map[string]string{"max-size": containerLogMaxSize, "max-file": "1"}},
 		"Mounts": []map[string]any{{
 			"Type": "volume", "Source": volumeName, "Target": workDirectory,
 			// 표지와 볼륨의 옵션을 마운트에도 싣는다 — 러너가 끊고 볼륨을 지운 뒤에 엔진이 컨테이너를 만들면 엔진이 이 이름의 볼륨을 다시 만드는데,
