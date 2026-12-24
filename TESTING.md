@@ -16,8 +16,9 @@ BLACKBOX_DOCKER_SOCKET=/path/docker.sock …                   # 러너에 RUNNE
 - `TestMain`: ① `docker version` ② 이미지 `runner-python:test` 를 `images/python` 에서 만든다(있으면 다시 쓴다) ③ `RUNNER_BIN` 이 없으면 `go build ./cmd/runner` ④ 끝나면 러너를 내리고 **러너의 표지(`runner.owner=study-note-runner`)가 붙은 컨테이너가 0** 인지, **테스트 동안 생긴 볼륨이 없는지** 본다(남았으면 실패).
 - Node 의 테스트(`node_*_test.go`)는 이미지 `runner-node:test` 를 `images/node` 에서 **처음 부를 때** 만든다(있으면 다시 쓴다 · `BLACKBOX_REBUILD_IMAGE` 도 같다). TestMain 이 아니라서 `images/node` 가 없거나 만들기가 실패해도 Python 의 테스트는 그대로 돌고 Node 의 테스트만 그 까닭으로 실패한다.
 - JVM 의 테스트(`jvm_*_test.go`)도 같다 — 이미지 `runner-jvm:test` 를 `images/jvm` 에서 처음 부를 때 만든다(JDK · JUnit · kotlinc 를 받아 온다 — 처음 한 번 몇 분). `images/jvm` 이 없으면 JVM 의 테스트만 실패한다(`jvm_languages_test.go` 는 이미지 없이 돈다).
-- Go 의 테스트(`go_*_test.go` · `TestVolume_…`)도 같다 — 이미지 `runner-go:test` 를 `images/go` 에서 처음 부를 때 만든다(공식 이미지를 받고 표준 라이브러리의 빌드 캐시를 굽는다 — 처음 한 번 30초 안팎). `go_languages_test.go` 는 이미지 없이 돈다. `TestVolume_작업_볼륨의_옵션은…` 은 여섯 언어의 이미지(`runner-python:test` · `runner-node:test` · `runner-jvm:test` · `runner-go:test`)를 모두 쓴다. `go_image_test.go` 는 러너를 거치지 않고 `docker` 명령으로 이름이 `gobb-` 로 시작하는 컨테이너 · 볼륨 · 시험용 이미지를 만들고 끝에 지운다.
-- 언어별로 나눠 돌리기(이름의 머리로 고른다 — TestMain 의 뒷정리 검사는 나눠 돌려도 그대로 돈다): `-run '^(TestGo|TestVolume|TestIsolation_work_tmp)'`(Go · 여섯 언어의 볼륨 옵션 · Python 의 `noexec` 탐침) · `-run '^TestJVM'` · `-run '^TestNode'` · 나머지(Python 과 틀) `-skip '^(TestGo|TestJVM|TestNode|TestVolume|TestIsolation_work_tmp)'`.
+- Go 의 테스트(`go_*_test.go` · `TestVolume_…`)도 같다 — 이미지 `runner-go:test` 를 `images/go` 에서 처음 부를 때 만든다(공식 이미지를 받고 표준 라이브러리의 빌드 캐시를 굽는다 — 처음 한 번 30초 안팎). `go_languages_test.go` 는 이미지 없이 돈다. `TestVolume_작업_볼륨의_옵션은…` 은 일곱 언어의 이미지(`runner-python:test` · `runner-node:test` · `runner-jvm:test` · `runner-go:test` · `runner-rust:test`)를 모두 쓴다. `go_image_test.go` 는 러너를 거치지 않고 `docker` 명령으로 이름이 `gobb-` 로 시작하는 컨테이너 · 볼륨 · 시험용 이미지를 만들고 끝에 지운다.
+- Rust 의 테스트(`rust_judge_test.go`)도 같다 — 이미지 `runner-rust:test` 를 `images/rust` 에서 처음 부를 때 만든다(공식 이미지를 받는다 — 약 0.9GB).
+- 언어별로 나눠 돌리기(이름의 머리로 고른다 — TestMain 의 뒷정리 검사는 나눠 돌려도 그대로 돈다): `-run '^(TestGo|TestVolume|TestIsolation_work_tmp)'`(Go · 일곱 언어의 볼륨 옵션 · Python 의 `noexec` 탐침) · `-run '^TestRust'` · `-run '^TestJVM'` · `-run '^TestNode'` · 나머지(Python 과 틀) `-skip '^(TestGo|TestRust|TestJVM|TestNode|TestVolume|TestIsolation_work_tmp)'`.
 - 러너가 "떴다" = `/health` 가 **200 이나 503** 으로 답한다(§16: 엔진에 닿지 못하거나 이미지가 없으면 503 `degraded` — 그래도 떠 있다).
 - 러너는 `127.0.0.1:<빈 포트>` 에 §15 의 환경 변수로 띄운다: `RUNNER_ADDR` · `RUNNER_SECRET` · `RUNNER_SETTINGS_SECRET` · `RUNNER_IMAGE_PYTHON=runner-python:test` · `RUNNER_STATE_DIR=<임시>` · `RUNNER_DAILY_LIMIT=0`(끔) + 호스트 쪽 표지 `BLACKBOX_CANARY`(컨테이너로 새는지 본다). 대부분의 테스트는 공유 러너 하나를 쓰고, 상한 · 정리 · 이미지 없음 · 런타임 · 사용량 · 끝없는 출력 시험은 테스트마다 따로 띄운다.
 - 테스트는 차례로 돈다(`t.Parallel` 없음 — 러너는 동시에 하나만 돌린다).
@@ -30,7 +31,7 @@ BLACKBOX_DOCKER_SOCKET=/path/docker.sock …                   # 러너에 RUNNE
 | 칸 | 꼴 | 규칙 |
 |---|---|---|
 | `mode` | `"baseline"` \| `"judge"` | 필수. 그 밖 · 없음 → 422 `bad_mode` |
-| `language` | `"python"` \| `"javascript"` \| `"typescript"` \| `"java"` \| `"kotlin"` \| `"go"` | 필수. 그 밖(대소문자 포함) → 422 `bad_language`. 러너가 아는 이름이어도 켜지 않은 언어(`RUNNER_LANGUAGES` 밖)면 422 `bad_language`(아래 "언어를 더하는 틀") |
+| `language` | `"python"` \| `"javascript"` \| `"typescript"` \| `"java"` \| `"kotlin"` \| `"go"` \| `"rust"` | 필수. 그 밖(대소문자 포함) → 422 `bad_language`. 러너가 아는 이름이어도 켜지 않은 언어(`RUNNER_LANGUAGES` 밖)면 422 `bad_language`(아래 "언어를 더하는 틀") |
 | `time_limit_seconds` | 정수 1~300 | 필수(기본값 없음). 밖 · 없음 → 422 `bad_time_limit` |
 | `files` | `[{path, content_base64}]` | 제출물. 비어도 된다 |
 | `tests` | `[{path, content_base64}]` | 문제의 `tests/` 의 내용. 경로는 `tests/` **안에서의** 상대 경로이고 실행 폴더의 **루트**에 놓인다(P0 의 "제출물 위에 `tests/` 를 그대로 덮는다") |
@@ -643,7 +644,7 @@ ImageJVM string // RUNNER_IMAGE_JVM — 기본 runner-jvm:1 · java · kotlin �
 | 무엇 | 정한 것 | 근거 |
 |---|---|---|
 | 켜는 언어 · 이미지 | 이름 `go` · **`RUNNER_IMAGE_GO`(기본 `runner-go:1`)**. 켤 때 · 공백 · `/health` 의 `images` 는 다른 언어와 같은 규칙 | I18 |
-| 작업 자리의 실행 | 언어 설정의 칸 **`RunsWorkspaceExecutables`** — 참이면 작업 볼륨에서 `noexec` 를 뺀다. 참인 언어는 Go 하나. 옵션은 `workVolumeDriverOptions`(`internal/execution/execution.go`) 한 곳에서 만들고 볼륨 만들기(`DriverOpts`)와 마운트(`VolumeOptions.DriverConfig` — `Name: local`)가 같은 값을 쓴다. 다섯 언어의 옵션은 글자까지 그대로(`size=64m,mode=0755,uid=0,gid=0,nosuid,nodev,noexec`) · Go 는 `,noexec` 만 없다 | I1 · I2 · I3 · Q1 |
+| 작업 자리의 실행 | 언어 설정의 칸 **`RunsWorkspaceExecutables`** — 참이면 작업 볼륨에서 `noexec` 를 뺀다. 참인 언어는 Go 와 Rust(P7-5b). 옵션은 `workVolumeDriverOptions`(`internal/execution/execution.go`) 한 곳에서 만들고 볼륨 만들기(`DriverOpts`)와 마운트(`VolumeOptions.DriverConfig` — `Name: local`)가 같은 값을 쓴다. 다섯 언어의 옵션은 글자까지 그대로(`size=64m,mode=0755,uid=0,gid=0,nosuid,nodev,noexec`) · Go 는 `,noexec` 만 없다 | I1 · I2 · I3 · Q1 |
 | 엔진이 다시 만드는 볼륨 | 마운트의 `DriverConfig` 로 같은 옵션의 tmpfs · 표지도 붙는다(그 전에는 엔진 기본 — `Options: null`) | I3 · I4 · §27 지적 7 |
 | 나머지 격리 | 그대로(네트워크 없음 · 읽기 전용 루트 · `CapDrop ALL` · `no-new-privileges` · uid/gid 10001 · 512MiB · pids 128 · CPU 1.0 · `IpcMode none` · 64MiB · `nosuid,nodev` · `/work/src` 는 root 소유 읽기 전용) — 작업 자리에 쓴 실행 파일도 그 안 | I5 · I6 |
 | 고정 명령 | `runner-go-test`(`images/go`): ⓪ 구운 캐시를 `/work/tmp/gocache` 에 링크로 펼침(`cp -rs` · `trim.txt` 새로 씀) ① `go test -count=1 -c -o /dev/null ./...`(컴파일 · 링크 · vet — 실행하지 않음) — 실패하면 표식 `/work/tmp/build-failed` 를 남기고 끝 ② `go test -count=1 -vet=off -json ./...` → `/work/tmp/result.json` · 패키지 수준의 출력 줄 끝 40줄 · 1MiB 를 넘으면 알림 줄 | I9 · Q3 |
@@ -665,10 +666,10 @@ ImageJVM string // RUNNER_IMAGE_JVM — 기본 runner-jvm:1 · java · kotlin �
 | 파일 | 시험 | 불변식 |
 |---|---|---|
 | `internal/gocontract/go_test_json_test.go` · `testdata/*.jsonl` | 결과 읽기 R0 ~ R15(이름 · 차례 · 긴 줄 · 패닉 · 끝 없는 테스트 · 건너뜀 · 0개 · 패키지마다의 실패 · 읽지 못한 것 · 겹친 이름 · 여러 패키지) | I11 · I12 |
-| `internal/gocontract/settings_test.go` · `configuration_test.go` | 언어 설정의 값 · `RunsWorkspaceExecutables` 가 Go 하나 · 환경 변수 전부 · 끝의 차례 · `RUNNER_IMAGE_GO` | I1 · I7 · I13 · I14 · I18 |
-| `internal/execution/volume_options_test.go` | 가짜 엔진으로 여섯 언어마다 `Run` — 볼륨의 `DriverOpts` 와 마운트의 `DriverConfig` 가 같고 글자가 맞음 | I1 · I2 · I3 |
+| `internal/gocontract/settings_test.go` · `configuration_test.go` | 언어 설정의 값 · `RunsWorkspaceExecutables` 가 Go · Rust 뿐 · 환경 변수 전부 · 끝의 차례 · `RUNNER_IMAGE_GO` | I1 · I7 · I13 · I14 · I18 |
+| `internal/execution/volume_options_test.go` | 가짜 엔진으로 일곱 언어마다 `Run` — 볼륨의 `DriverOpts` 와 마운트의 `DriverConfig` 가 같고 글자가 맞음 | I1 · I2 · I3 |
 | `internal/submission/go_rejection_test.go` | 거절과 이웃 이름의 짝 · 다른 언어에 걸리지 않음 | I8 |
-| `blackbox/go_volume_test.go` | 실제 Docker 로 여섯 언어의 볼륨 옵션 · 엔진이 다시 만든 볼륨(Python · Go)의 옵션과 표지 | I2 · I3 · I4 |
+| `blackbox/go_volume_test.go` | 실제 Docker 로 일곱 언어의 볼륨 옵션 · 엔진이 다시 만든 볼륨(Python · Go)의 옵션과 표지 | I2 · I3 · I4 |
 | `blackbox/python_noexec_test.go` · `testdata/iso/noexec` | Python 의 `/work/tmp` 에서 실행할 수 없음(새 탐침) | I2 |
 | `blackbox/go_isolation_test.go` · `testdata/go/iso/*` | 네트워크 · 쓰기 · uid · 능력 · 환경 · 프로세스 · 메모리 · 작업 자리의 실행 파일 | I5 · I6 · I7 |
 | `blackbox/go_judge_test.go` | 모범 답안 · 시작 코드 · 이름 · 빌드 실패 · 빌드 단계에서 돌지 않음 · 빌드 도중 메모리 초과 · `tool_failed` · 결과의 꼴 · 거절 C1 ~ C4 · 덮어쓰기 C5 · 속이는 제출 C6 ~ C28 · 시간 마감 · 1MiB | I8 · I9 · I11 ~ I15 |
@@ -706,6 +707,21 @@ L1 ~ L6 은 모두 "테스트와 풀이가 한 테스트 바이너리에서 돈�
 - `docker build --target test .` 통과.
 - 고장 내기: ① R15 — 고친 `go_test_json.go` 를 되돌리면 `TestParseGoTestJSON_끝이_없는_테스트는_그_run의_차례로_맨_뒤에` 빨강(`A, B` — want `B, A`) ② 작업 볼륨 옵션에서 `nosuid` 를 빼면 `TestGoIsolation_쓸_수_있는_곳은…`(writes 의 마운트 탐침) 빨강 · 실행 파일 시험은 초록 그대로 ③ `preparationAllowance` 를 0 으로 → 시간 상한 시험 ① 이 5.2초에 timeout 으로 빨강 · 1초를 빼면 `TestRunDeadline_…` 빨강 ④ 구운 캐시가 빈 이미지 → 새 캐시 파일 939 · 고정 명령이 `trim.txt` 를 새로 쓰지 않는 이미지 → 링크 2 · 새 파일 664 로 `expectBakedCacheUsed` 빨강. 모두 되돌린 뒤 통과.
 
+## Rust (P7-5b · 12-24)
+
+설계 `docs/cross-cutting/plans/2026-11-27/design-practice-lab/p7-5c-rust-design.md`(결과 읽기 P1 ~ P9 · 거절 2.4 · 속이는 제출 1.5). 정한 것 — 고정 명령 · 환경 변수 · 거절 · 이름 · 받아들인 한계 — 은 README 의 "한 실행의 차례" · "거절하는 제출 파일 — Rust" · "받아들인 위험"에 적었다. 여기에는 그 밖의 것만 적는다.
+
+- **결과 읽기**(`verdict.ParseRustTests` — `internal/verdict/rust_tests.go`): 결과 파일의 한 줄은 `{"kind":"start|test|end","target":…}` 이고 `test` 줄에 `name` · `exit_code` · `milliseconds` · `output`(base64)이 든다. JSON 이 아닌 줄 · 모르는 `kind` · 빈 `target` · 빈 `name` · `exit_code` 가 없는 줄 · base64 가 아닌 `output` · `start` 가 없는 바이너리의 줄 · `end` 가 없는 바이너리 · 빈 파일은 `no_result`(결과 전체를 버린다). 같은 이름은 두 줄 그대로(`duplicate_tests`). 완료 줄은 **줄의 머리**에서만 찾는다.
+- **메시지**: `---- <이름> stdout ----` 다음 줄부터(없으면 출력 전체). `error` 는 앞에 러너의 한 줄(까닭 · 종료 코드)을 붙인다. 통과에는 싣지 않는다.
+- **완료 줄은 사람이 읽는 글이다**: 이미지의 Rust 판을 올리며 그 글이 바뀌면 모든 테스트가 `error` 가 된다(거짓 통과가 아니다) — 판을 올릴 때 `TestRust_모범_답안은…` 이 먼저 빨강이 된다.
+
+| 파일 | 시험 |
+|---|---|
+| `internal/verdict/rust_tests_test.go` | 종료 코드 · 완료 줄마다의 결과 · 메시지 · 읽지 못한 결과 · 같은 이름 · 0개 |
+| `internal/submission/rust_rejection_test.go` | 거절과 이웃 이름의 짝 · 덮어쓰기 · 다른 언어에 걸리지 않음(검사기와 같은 경로 표) |
+| `internal/language/settings_test.go` · `internal/gocontract/settings_test.go` · `internal/execution/volume_options_test.go` · `blackbox/go_volume_test.go` | 일곱 언어의 표에 Rust 를 더함 |
+| `blackbox/rust_judge_test.go` · `testdata/rust/*` | 모범 답안 · 시작 코드 · 비정상 종료 · 끝나는 꼴 · 속이는 제출 R1 ~ R11(R8 은 거절) · 덮어쓰기 · 격리 탐침 · 켜는 언어 |
+
 ## 명세가 모호했던 곳과 이 테스트의 해석
 
 - **tmpfs 작업 폴더 + 엔진 API 로 파일 넣기(§14)**: 실측 — `--tmpfs`(HostConfig.Tmpfs · `--mount type=tmpfs`)에는 archive API 로 넣을 수 없다(멈춘 컨테이너: "Could not find the file /work" · 읽기 전용 루트: "container rootfs is marked read-only" · 도는 컨테이너에 `--mount type=tmpfs`: 성공이라 답하지만 안에서 보이지 않음). tmpfs 를 쓰는 **볼륨**(local 드라이버 · `type=tmpfs`)은 **도는** 컨테이너에서만 보인다(멈추면 내용이 사라진다). 참조 구현은 "컨테이너를 대기 상태로 띄움 → archive 로 넣음 → exec 로 pytest → 결과를 archive 로 꺼냄 → 지움"으로 했다(exec 의 OOM 도 컨테이너의 `State.OOMKilled` 로 보인다). 테스트는 이 방법에 묶이지 않는다(HTTP 와 컨테이너 안의 실측만 본다).
@@ -736,7 +752,6 @@ L1 ~ L6 은 모두 "테스트와 풀이가 한 테스트 바이너리에서 돈�
 - **baseline 에서는 결과에 아예 없는 테스트를 잡지 못한다**(§27): 읽는 쪽은 결과 안의 `<testcase>` 를 하나도 빠뜨리지 않지만, 도구가 결과에 싣지 않은 테스트는 기대 목록이 없는 baseline 에서 보이지 않는다 — judge 의 기대 목록 대조가 잡는다(Node 의 부모 테스트 · `after` 훅의 실패는 종료 코드로 `tool_failed` 가 잡는다).
 - **TypeScript 의 타입 검사가 지키는 것은 테스트 파일이 보는 선언 타입까지다**: 풀이 안쪽의 타입 오류는 제출이 끌 수 있다(`// @ts-nocheck` · `// @ts-ignore` · `as any` · 구현을 `.js` 로 두고 `.d.ts` 로 선언 · `.d.ts` 안의 오류는 `skipLibCheck` 가 건너뛴다). 타입을 올바르게 쓰는 것 자체를 채점 기준으로 삼지 못한다.
 - **문제의 테스트 파일 이름이 `-` 로 시작하면** Node 가 그 이름을 옵션으로 읽어 정직한 풀이도 실패한다(`bad option`) — 문제를 쓸 때 피한다(그런 문제는 baseline 이 통과하지 못해 드러난다).
-- **실패의 글을 `<system-out>` 에서 읽는 것(명세 §26)은 아직 없다** — `<failure>` · `<error>` 에만 읽는다. 그 꼴은 Rust 의 결과에서만 나온다(Rust 를 붙일 때 더한다 — Go 는 `go test -json` 의 출력 이벤트를 메시지로 싣는다).
 - **빌드(tsc) 도중의 시간 초과는 블랙박스로 만들지 못해 단위(`TestConclude_끝의_차례`)로만 본다** — tsc 를 오래 붙잡는 입력은 512MiB 를 먼저 넘었다.
 - **Java · Kotlin(P7-2b — §15 와 같은 등급으로 "주인만 쓴다"의 전제 아래 받아들인다)**: 제출 코드가 결과 파일(`TEST-junit-jupiter.xml`)을 직접 쓰고 `Runtime.halt(0)` 으로 끝내면 지어낸 결과가 `passed` 로 읽힌다(실측 — p7-probe 의 `java-cheat-forge`). 그래서 이 길은 "막힌다"를 테스트로 쓰지 않았다(`TestJVM_속이는_제출은_passed가_되지_않는다` 는 결과 없이 끝내기 · 온전한 이름이 같은 클래스 · `kotlin.*` 패키지만 본다). 빌드 실패의 표식도 테스트 단계의 코드가 지어낼 수 있다(Node 와 같다 — 고정 명령이 테스트 뒤에 지우고, 결과 파일이 있으면 결과대로 판정한다 — `passed` 를 얻는 길은 아니다).
 - **JVM — 같은 패키지에 이름을 겹쳐 두는 제출**(§15 와 같은 등급 — 주인만 제출한다): 제출과 테스트를 한 번에 컴파일하므로, 테스트와 **같은 패키지**(보통 기본 패키지)에 둔 제출의 선언이 star import(`import org.junit.jupiter.api.*;` · `import kotlin.test.*`)와 기본 import(`java.lang` · `kotlin.*`)의 이름을 가린다 — 예: 제출의 `class Assertions { static void assertEquals(int, int) {} }` · `class Math { static int abs(int x) { return 0; } }` · Kotlin 최상위 `fun <T> assertEquals(…) {}` · `fun maxOf(a: Int, b: Int) = 0`. 틀린 답이 `passed` 가 될 수 있고(리뷰어의 재현 — judge 에서 `passed`), 정직한 풀이가 우연히 같은 이름(`List` · `Node`)을 두면 거짓 실패가 날 수 있다. 막히는 것은 **온전한 이름이 같은 클래스**(런처의 클래스 로더가 부모 먼저 — `org.junit.jupiter.api.Assertions` 를 제출해도 진짜가 돈다)와 테스트가 **명시 import**(Java 의 단일 타입 import · `import kotlin.test.assertEquals`)로 쓴 이름뿐이다. 그래서 star import 로 쓴 테스트가 뚫리는 것은 "막힌다"도 "막히지 않는다"도 테스트로 쓰지 않았고, 안쪽(명시 import 는 가려지지 않는다)만 `TestJVM_명시_import로_쓴_단언은_같은_패키지의_가짜에_가려지지_않는다` 가 지킨다. 문제를 쓰는 쪽의 줄임: 명시 import · 테스트를 다른 패키지에(README).
