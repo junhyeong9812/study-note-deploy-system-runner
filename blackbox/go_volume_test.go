@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// 설계 I1 · I2 · I3 · I4 · Q1: 작업 볼륨의 옵션은 언어 설정의 칸 하나로만 갈리고(Go 만 noexec 없음 · 나머지 다섯은 글자까지 그대로), 엔진이 볼륨을
+// 설계 I1 · I2 · I3 · I4 · Q1: 작업 볼륨의 옵션은 언어 설정의 칸 하나로만 갈리고(Go 와 Rust(P7-5b)만 noexec 없음 · 나머지 다섯은 글자까지 그대로), 엔진이 볼륨을
 // 다시 만들어도 같은 옵션이며 표지가 붙는다. 실제 Docker 로 본다(가짜 엔진의 단위 시험은 internal/execution/volume_options_test.go).
 
 const (
@@ -73,16 +73,18 @@ func watchWorkVolumes(t *testing.T, fn func()) map[string]map[string]string {
 	return seen
 }
 
-// 깨지면 빨강: 다섯 언어 하나의 옵션에서 noexec 를 빼면 그 언어 · Go 에 noexec 를 붙이면(그때 Go 는 결과가 없어 passed 도 아니다) · 옵션의 글자를 바꾸면.
-func TestVolume_작업_볼륨의_옵션은_Go만_noexec가_없고_다섯_언어는_글자까지_그대로다(t *testing.T) {
+// 깨지면 빨강: 다섯 언어 하나의 옵션에서 noexec 를 빼면 그 언어 · Go · Rust 에 noexec 를 붙이면(그때 그 언어는 결과가 없어 passed 도 아니다) · 옵션의 글자를 바꾸면.
+func TestVolume_작업_볼륨의_옵션은_Go와_Rust만_noexec가_없고_다섯_언어는_글자까지_그대로다(t *testing.T) {
 	ensureNodeImage(t)
 	ensureJVMImage(t)
 	ensureGoImage(t)
+	ensureRustImage(t)
 	r := startRunner(t, func(env map[string]string) {
-		env["RUNNER_LANGUAGES"] = "python,javascript,typescript,java,kotlin,go"
+		env["RUNNER_LANGUAGES"] = "python,javascript,typescript,java,kotlin,go,rust"
 		env["RUNNER_IMAGE_NODE"] = nodeImage
 		env["RUNNER_IMAGE_JVM"] = jvmImage
 		env["RUNNER_IMAGE_GO"] = goImage
+		env["RUNNER_IMAGE_RUST"] = rustImage
 	})
 	cases := []struct {
 		language string
@@ -96,6 +98,7 @@ func TestVolume_작업_볼륨의_옵션은_Go만_noexec가_없고_다섯_언어�
 		{javaLang, dir(t, "jvm/java/solution"), merge(dir(t, "jvm/java/tests"), dir(t, "volume/java")...), volumeOptionsWithNoexec},
 		{kotlinLang, dir(t, "jvm/kotlin/solution"), merge(dir(t, "jvm/kotlin/tests"), dir(t, "volume/kotlin")...), volumeOptionsWithNoexec},
 		{goLang, dir(t, "go/lru/solution"), merge(dir(t, "go/lru/tests"), dir(t, "volume/go")...), volumeOptionsWithoutNoexec},
+		{rustLang, dir(t, "rust/lru/solution"), merge(dir(t, "rust/lru/tests"), dir(t, "volume/rust")...), volumeOptionsWithoutNoexec},
 	}
 	for _, c := range cases {
 		t.Run(c.language, func(t *testing.T) {

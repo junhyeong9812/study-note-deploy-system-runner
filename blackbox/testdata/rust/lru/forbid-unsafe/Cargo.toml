@@ -1,0 +1,15 @@
+[package]
+name = "lru"
+version = "0.0.0"
+edition = "2024"
+publish = false
+build = false
+autobins = false
+autoexamples = false
+autobenches = false
+
+[lib]
+doctest = false
+
+[lints.rust]
+unsafe_code = "forbid"
