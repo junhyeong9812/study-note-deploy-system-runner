@@ -17,7 +17,7 @@ BLACKBOX_DOCKER_SOCKET=/path/docker.sock …                   # 러너에 RUNNE
 - Node 의 테스트(`node_*_test.go`)는 이미지 `runner-node:test` 를 `images/node` 에서 **처음 부를 때** 만든다(있으면 다시 쓴다 · `BLACKBOX_REBUILD_IMAGE` 도 같다). TestMain 이 아니라서 `images/node` 가 없거나 만들기가 실패해도 Python 의 테스트는 그대로 돌고 Node 의 테스트만 그 까닭으로 실패한다.
 - JVM 의 테스트(`jvm_*_test.go`)도 같다 — 이미지 `runner-jvm:test` 를 `images/jvm` 에서 처음 부를 때 만든다(JDK · JUnit · kotlinc 를 받아 온다 — 처음 한 번 몇 분). `images/jvm` 이 없으면 JVM 의 테스트만 실패한다(`jvm_languages_test.go` 는 이미지 없이 돈다).
 - Go 의 테스트(`go_*_test.go` · `TestVolume_…`)도 같다 — 이미지 `runner-go:test` 를 `images/go` 에서 처음 부를 때 만든다(공식 이미지를 받고 표준 라이브러리의 빌드 캐시를 굽는다 — 처음 한 번 30초 안팎). `go_languages_test.go` 는 이미지 없이 돈다. `TestVolume_작업_볼륨의_옵션은…` 은 일곱 언어의 이미지(`runner-python:test` · `runner-node:test` · `runner-jvm:test` · `runner-go:test` · `runner-rust:test`)를 모두 쓴다. `go_image_test.go` 는 러너를 거치지 않고 `docker` 명령으로 이름이 `gobb-` 로 시작하는 컨테이너 · 볼륨 · 시험용 이미지를 만들고 끝에 지운다.
-- Rust 의 테스트(`rust_judge_test.go`)도 같다 — 이미지 `runner-rust:test` 를 `images/rust` 에서 처음 부를 때 만든다(공식 이미지를 받는다 — 약 0.9GB).
+- Rust 의 테스트(`rust_judge_test.go` · `rust_contract_test.go`)도 같다 — 이미지 `runner-rust:test` 를 `images/rust` 에서 처음 부를 때 만든다(공식 이미지를 받는다 — 약 0.9GB).
 - 언어별로 나눠 돌리기(이름의 머리로 고른다 — TestMain 의 뒷정리 검사는 나눠 돌려도 그대로 돈다): `-run '^(TestGo|TestVolume|TestIsolation_work_tmp)'`(Go · 일곱 언어의 볼륨 옵션 · Python 의 `noexec` 탐침) · `-run '^TestRust'` · `-run '^TestJVM'` · `-run '^TestNode'` · 나머지(Python 과 틀) `-skip '^(TestGo|TestRust|TestJVM|TestNode|TestVolume|TestIsolation_work_tmp)'`.
 - 러너가 "떴다" = `/health` 가 **200 이나 503** 으로 답한다(§16: 엔진에 닿지 못하거나 이미지가 없으면 503 `degraded` — 그래도 떠 있다).
 - 러너는 `127.0.0.1:<빈 포트>` 에 §15 의 환경 변수로 띄운다: `RUNNER_ADDR` · `RUNNER_SECRET` · `RUNNER_SETTINGS_SECRET` · `RUNNER_IMAGE_PYTHON=runner-python:test` · `RUNNER_STATE_DIR=<임시>` · `RUNNER_DAILY_LIMIT=0`(끔) + 호스트 쪽 표지 `BLACKBOX_CANARY`(컨테이너로 새는지 본다). 대부분의 테스트는 공유 러너 하나를 쓰고, 상한 · 정리 · 이미지 없음 · 런타임 · 사용량 · 끝없는 출력 시험은 테스트마다 따로 띄운다.
@@ -719,8 +719,13 @@ L1 ~ L6 은 모두 "테스트와 풀이가 한 테스트 바이너리에서 돈�
 |---|---|
 | `internal/verdict/rust_tests_test.go` | 종료 코드 · 완료 줄마다의 결과 · 메시지 · 읽지 못한 결과 · 같은 이름 · 0개 |
 | `internal/submission/rust_rejection_test.go` | 거절과 이웃 이름의 짝 · 덮어쓰기 · 다른 언어에 걸리지 않음(검사기와 같은 경로 표) |
+| `internal/submission/rust_boundary_test.go`(설계에서 씀) | 거절하는 이름마다 하나씩과 바로 옆의 이름 · 문제와 같은 경로 · `.cargo/` |
+| `internal/rustcontract/settings_test.go` · `configuration_test.go`(설계에서 씀) | 언어 설정의 값 · 환경 변수의 목록 전부 · 다른 언어에 섞이지 않음 · 규칙이 겹치는 자리와 메시지 · 여러 바이너리의 이름 · 끝의 차례 · `RUNNER_IMAGE_RUST` 의 기본과 공백 |
+| `internal/execution/rust_container_test.go`(설계에서 씀) | 컨테이너 만들기의 몸이 이미지 · 환경 변수 · 볼륨 말고는 일곱 언어에서 같음 |
+| `internal/execution/core_limit_test.go` | 코어 한도가 모든 언어에서 1/1 |
 | `internal/language/settings_test.go` · `internal/gocontract/settings_test.go` · `internal/execution/volume_options_test.go` · `blackbox/go_volume_test.go` | 일곱 언어의 표에 Rust 를 더함 |
-| `blackbox/rust_judge_test.go` · `testdata/rust/*` | 모범 답안 · 시작 코드 · 비정상 종료 · 끝나는 꼴 · 속이는 제출 R1 ~ R11(R8 은 거절) · 덮어쓰기 · 격리 탐침 · 켜는 언어 |
+| `blackbox/rust_judge_test.go` · `testdata/rust/*` | 모범 답안 · 시작 코드 · 비정상 종료 · 끝나는 꼴 · 속이는 제출 R1 ~ R11(R8 은 거절) · 덮어쓰기 · 격리 탐침(코어 한도 포함) · 켜는 언어 |
+| `blackbox/rust_contract_test.go` · `testdata/rust/{honest,mistakes,endings,chatty,probes,trace-*}`(설계에서 씀) | 정직한 테스트의 꼴과 이름 · 틀린 답의 까닭 · 어떻게 끝나도 앞뒤의 테스트가 남음 · 많이 찍어도 `passed` · 빌드 실패 열 가지 · 거절하는 이름의 이웃 · 상한과 작업 자리의 실행 파일 · 다른 실행의 자취가 보이지 않음 · 시간 · 메모리 초과 뒤 남는 것 0 · 켜지 않은 언어 · 이미지 값의 공백 · Python 에 섞이지 않음 |
 
 ## 명세가 모호했던 곳과 이 테스트의 해석
 
